@@ -231,6 +231,7 @@ public class VaultMachine
         return InteractionResult.sidedSuccess(level.isClientSide);
     }
 
+    /** Opens the vault GUI. Shared by the controller's onUse and the any-block right-click handler. */
     public InteractionResult openUi(ServerPlayer serverPlayer) {
         if (!isFormed()) return InteractionResult.PASS;
         if (!MachineOwner.canOpenOwnerMachine(serverPlayer, this)) return InteractionResult.FAIL;
@@ -249,9 +250,12 @@ public class VaultMachine
         return InteractionResult.SUCCESS;
     }
 
+    // ---- structure block -> controller lookup (server side) ----
+
     private static final java.util.Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, java.util.Map<Long, BlockPos>> STRUCTURE_INDEX = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.List<Long> indexedPositions = new java.util.ArrayList<>();
 
+    /** Returns the formed vault whose 5x5x5 structure contains {@code clicked}, or null. */
     @org.jetbrains.annotations.Nullable
     public static VaultMachine findFormedVault(net.minecraft.world.level.Level level, BlockPos clicked) {
         var map = STRUCTURE_INDEX.get(level.dimension());

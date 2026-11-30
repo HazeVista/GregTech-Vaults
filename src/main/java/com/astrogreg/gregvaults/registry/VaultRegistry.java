@@ -13,7 +13,6 @@ import com.astrogreg.gregvaults.blocks.VaultCoreBlock;
 import com.astrogreg.gregvaults.blocks.VaultCoreBlock.CoreTier;
 import com.astrogreg.gregvaults.items.VaultLinkables;
 import com.astrogreg.gregvaults.items.WirelessTerminalItem;
-import com.astrogreg.gregvaults.multiblock.AutoInputItemConfigHandler;
 import com.astrogreg.gregvaults.multiblock.VaultInterfacePart;
 import com.astrogreg.gregvaults.screen.VaultContainerMenu;
 import com.astrogreg.gregvaults.screen.VaultScreen;
@@ -80,10 +79,6 @@ public final class VaultRegistry {
 
     public static void initMachines() {
         VAULT_INTERFACE_ABILITY = new PartAbility("vault_interface");
-
-        com.gregtechceu.gtceu.api.machine.fancyconfigurator.CombinedDirectionalFancyConfigurator
-                .registerConfigHandler(machine -> machine instanceof VaultInterfacePart part ?
-                        () -> new AutoInputItemConfigHandler(part) : null);
 
         VAULT_INTERFACE = GregTechVaults.REGISTRATE
                 .machine("vault_interface", VaultInterfacePart::new)
