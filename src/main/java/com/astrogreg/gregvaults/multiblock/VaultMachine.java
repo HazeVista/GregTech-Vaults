@@ -163,6 +163,7 @@ public class VaultMachine
             kickPlayersAndResize(newSlots);
         }
         recoverLegacyCraftingItems();
+        indexStructure();
 
         for (IMultiPart part : getParts()) {
             if (part instanceof VaultInterfacePart iface) {
@@ -174,6 +175,7 @@ public class VaultMachine
     @Override
     public void onStructureInvalid() {
         super.onStructureInvalid();
+        unindexStructure();
         kickPlayers();
         totalSlots = 0;
     }
@@ -223,22 +225,97 @@ public class VaultMachine
                                    InteractionHand hand,
                                    BlockHitResult hit) {
         if (!level.isClientSide && player instanceof ServerPlayer serverPlayer) {
-            if (!isFormed()) return InteractionResult.PASS;
-            if (!MachineOwner.canOpenOwnerMachine(player, this)) return InteractionResult.FAIL;
-            recoverLegacyCraftingItems();
-            final int[] windowIdHolder = { -1 };
-            MenuProvider provider = new SimpleMenuProvider(
-                    (windowId, playerInv, p) -> {
-                        windowIdHolder[0] = windowId;
-                        return new VaultContainerMenu(windowId, playerInv, itemHandler, VaultMachine.this);
-                    },
-                    Component.translatable("gui.gregtechvaults.vault"));
-            NetworkHooks.openScreen(serverPlayer, provider, buf -> buf.writeInt(totalSlots));
-            if (windowIdHolder[0] >= 0) {
-                sendFullContents(serverPlayer, windowIdHolder[0]);
-            }
+            InteractionResult result = openUi(serverPlayer);
+            if (result != InteractionResult.SUCCESS) return result;
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
+    }
+
+    public InteractionResult openUi(ServerPlayer serverPlayer) {
+        if (!isFormed()) return InteractionResult.PASS;
+        if (!MachineOwner.canOpenOwnerMachine(serverPlayer, this)) return InteractionResult.FAIL;
+        recoverLegacyCraftingItems();
+        final int[] windowIdHolder = { -1 };
+        MenuProvider provider = new SimpleMenuProvider(
+                (windowId, playerInv, p) -> {
+                    windowIdHolder[0] = windowId;
+                    return new VaultContainerMenu(windowId, playerInv, itemHandler, VaultMachine.this);
+                },
+                Component.translatable("gui.gregtechvaults.vault"));
+        NetworkHooks.openScreen(serverPlayer, provider, buf -> buf.writeInt(totalSlots));
+        if (windowIdHolder[0] >= 0) {
+            sendFullContents(serverPlayer, windowIdHolder[0]);
+        }
+        return InteractionResult.SUCCESS;
+    }
+
+    private static final java.util.Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, java.util.Map<Long, BlockPos>> STRUCTURE_INDEX = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.List<Long> indexedPositions = new java.util.ArrayList<>();
+
+    @org.jetbrains.annotations.Nullable
+    public static VaultMachine findFormedVault(net.minecraft.world.level.Level level, BlockPos clicked) {
+        var map = STRUCTURE_INDEX.get(level.dimension());
+        if (map == null) return null;
+        BlockPos controllerPos = map.get(clicked.asLong());
+        if (controllerPos == null) return null;
+        if (com.gregtechceu.gtceu.api.machine.MetaMachine.getMachine(level, controllerPos) instanceof VaultMachine v &&
+                v.isFormed()) {
+            return v;
+        }
+        return null;
+    }
+
+    private void indexStructure() {
+        unindexStructure();
+        var level = getLevel();
+        if (level == null || level.isClientSide) return;
+
+        Direction facing = getFrontFacing();
+        Direction upward = getUpwardsFacing();
+        boolean flipped = isFlipped();
+        Direction back = com.gregtechceu.gtceu.api.pattern.util.RelativeDirection.BACK.getRelative(facing, upward,
+                flipped);
+        Direction right = com.gregtechceu.gtceu.api.pattern.util.RelativeDirection.RIGHT.getRelative(facing, upward,
+                flipped);
+        Direction up = com.gregtechceu.gtceu.api.pattern.util.RelativeDirection.UP.getRelative(facing, upward, flipped);
+        Direction left = right.getOpposite();
+        Direction down = up.getOpposite();
+
+        var map = STRUCTURE_INDEX.computeIfAbsent(level.dimension(),
+                k -> new java.util.concurrent.ConcurrentHashMap<>());
+        BlockPos origin = getPos().immutable();
+        // Pattern is 5 deep (controller on the front layer), 5 tall and 5 wide, controller centred.
+        for (int d = 0; d <= 4; d++) {
+            for (int h = -2; h <= 2; h++) {
+                for (int w = -2; w <= 2; w++) {
+                    BlockPos p = origin
+                            .relative(back, d)
+                            .relative(h >= 0 ? up : down, Math.abs(h))
+                            .relative(w >= 0 ? right : left, Math.abs(w));
+                    long key = p.asLong();
+                    map.put(key, origin);
+                    indexedPositions.add(key);
+                }
+            }
+        }
+    }
+
+    private void unindexStructure() {
+        var level = getLevel();
+        if (level != null && !indexedPositions.isEmpty()) {
+            var map = STRUCTURE_INDEX.get(level.dimension());
+            if (map != null) {
+                BlockPos self = getPos();
+                for (long key : indexedPositions) map.remove(key, self);
+            }
+        }
+        indexedPositions.clear();
+    }
+
+    @Override
+    public void onUnload() {
+        unindexStructure();
+        super.onUnload();
     }
 
     public void sendFullContents(ServerPlayer player, int containerId) {
