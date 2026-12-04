@@ -242,11 +242,11 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         return catalogEntries;
     }
 
-    public void handleCatalogClick(ServerPlayer player, ItemStack requested, int button, boolean shiftDown) {
+    public void handleCatalogClick(ServerPlayer player, int entryIndex, int button, boolean shiftDown) {
         if (!(vaultHandler instanceof VaultStorage storage)) return;
         if (button < 0 || button > 1) return;
 
-        VaultStorage.StackKey key = requested.isEmpty() ? null : VaultStorage.StackKey.of(requested);
+        VaultStorage.StackKey key = catalogKey(storage, entryIndex);
         if (key != null && storage.getCount(key) <= 0) return;
 
         if (machine != null) machine.beginBatch();
@@ -265,6 +265,13 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
             if (machine != null) machine.endBatch();
         }
         broadcastChanges();
+    }
+
+    private VaultStorage.StackKey catalogKey(VaultStorage storage, int entryIndex) {
+        if (entryIndex < 0) return null;
+        List<VaultCatalogEntry> entries = getCatalogEntries(storage);
+        if (entryIndex >= entries.size()) return null;
+        return VaultStorage.StackKey.of(entries.get(entryIndex).stack());
     }
 
     private void moveCatalogStackToInventory(ServerPlayer player, VaultStorage storage, VaultStorage.StackKey key) {

@@ -7,7 +7,6 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 
 import com.astrogreg.gregvaults.GregTechVaults;
@@ -15,6 +14,7 @@ import com.astrogreg.gregvaults.network.CPacketVaultAction;
 import com.astrogreg.gregvaults.network.CPacketVaultCatalogClick;
 import com.astrogreg.gregvaults.network.VaultNetwork;
 import org.jetbrains.annotations.NotNull;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -45,6 +45,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     static final int VAULT_EDGE_LIGHT_COLOR = 0xFFFFFFFE;
     static final int VAULT_EDGE_DARK_COLOR = 0xFF4F4F4F;
 
+    private static final boolean AUTO_FOCUS_SEARCH = false;
     private static final int SEARCH_X = 44;
     private static final int SEARCH_Y = 4;
     private static final int SEARCH_W = TEX_W - SEARCH_X - AbstractVaultMenu.SLOTS_X;
@@ -122,6 +123,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         if (state.searchQuery != null && !state.searchQuery.isEmpty()) {
             searchBox.setValue(state.searchQuery);
         }
+        if (AUTO_FOCUS_SEARCH) setInitialFocus(searchBox);
         onInit();
     }
 
@@ -290,16 +292,21 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (searchBox.isFocused() && !insideSearch(mouseX, mouseY)) {
+            searchBox.setFocused(false);
+            setFocused(null);
+        }
+
         if (scrollbar.mouseClicked(mouseX, mouseY, button)) return true;
 
         if (button == 0 || button == 1) {
             int catalogIndex = catalogIndexAt(mouseX, mouseY);
             if (catalogIndex >= 0) {
-                ItemStack stack = catalogIndex < menu.getCatalogPage().size() ?
-                        menu.getCatalogPage().get(catalogIndex).stack() : ItemStack.EMPTY;
-                if (!stack.isEmpty() || !menu.getCarried().isEmpty()) {
+                boolean hasEntry = catalogIndex < menu.getCatalogPage().size();
+                if (hasEntry || !menu.getCarried().isEmpty()) {
+                    int entryIndex = menu.getScrollRow() * AbstractVaultMenu.COLS + catalogIndex;
                     VaultNetwork.CHANNEL.sendToServer(
-                            new CPacketVaultCatalogClick(stack, button, hasShiftDown()));
+                            new CPacketVaultCatalogClick(entryIndex, button, hasShiftDown()));
                     return true;
                 }
             }
@@ -324,6 +331,12 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         return super.mouseReleased(mouseX, mouseY, button);
     }
 
+    private boolean insideSearch(double mouseX, double mouseY) {
+        int x = leftPos + SEARCH_X;
+        int y = topPos + SEARCH_Y;
+        return mouseX >= x && mouseX < x + SEARCH_W && mouseY >= y && mouseY < y + SEARCH_H;
+    }
+
     private int catalogIndexAt(double mouseX, double mouseY) {
         int relativeX = (int) mouseX - leftPos - AbstractVaultMenu.SLOTS_X;
         int relativeY = (int) mouseY - topPos - AbstractVaultMenu.SLOTS_Y;
@@ -343,11 +356,14 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (keyCode == 256) {
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
             onClose();
             return true;
         }
-        if (searchBox.isFocused()) return searchBox.keyPressed(keyCode, scanCode, modifiers);
+        if (searchBox.isFocused() && searchBox.canConsumeInput()) {
+            searchBox.keyPressed(keyCode, scanCode, modifiers);
+            return true;
+        }
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
 

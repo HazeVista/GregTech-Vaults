@@ -130,11 +130,10 @@ public class CPacketFillCraftingGrid {
             for (int g = 0; g < 9; g++) {
                 Ingredient ing = grid[g];
                 if (ing == null || ing.isEmpty()) continue;
-                ItemStack requested = template[g];
-                if (requested.isEmpty() || !ing.test(requested)) continue;
+                ItemStack preferred = template[g];
 
-                ItemStack pulled = tryExtractVault(vaultHandler, requested);
-                if (pulled.isEmpty()) pulled = tryExtractPlayerInv(menu, player, requested);
+                ItemStack pulled = tryExtractVault(vaultHandler, ing, preferred);
+                if (pulled.isEmpty()) pulled = tryExtractPlayerInv(menu, player, ing, preferred);
                 if (!pulled.isEmpty()) {
                     menu.craftingGrid.setItem(g, pulled);
                 }
@@ -145,14 +144,28 @@ public class CPacketFillCraftingGrid {
         }
     }
 
-    private static ItemStack tryExtractVault(ItemStackHandler handler, ItemStack requested) {
+    private static ItemStack tryExtractVault(ItemStackHandler handler, Ingredient ing, ItemStack preferred) {
         if (handler instanceof VaultStorage storage) {
-            return storage.extract(VaultStorage.StackKey.of(requested), 1, false);
+            ItemStack byPreferred = extractMatching(storage, ing, preferred);
+            if (!byPreferred.isEmpty()) return byPreferred;
+            return extractMatching(storage, ing, ItemStack.EMPTY);
         }
         for (int v = 0; v < handler.getSlots(); v++) {
             ItemStack s = handler.getStackInSlot(v);
-            if (!ItemStack.isSameItemSameTags(s, requested)) continue;
+            if (!ing.test(s)) continue;
+            if (!preferred.isEmpty() && !ItemStack.isSameItem(s, preferred)) continue;
             ItemStack extracted = handler.extractItem(v, 1, false);
+            if (!extracted.isEmpty()) return extracted;
+        }
+        return ItemStack.EMPTY;
+    }
+
+    private static ItemStack extractMatching(VaultStorage storage, Ingredient ing, ItemStack preferred) {
+        for (VaultStorage.Entry entry : storage.getEntries()) {
+            ItemStack display = entry.displayStack();
+            if (!ing.test(display)) continue;
+            if (!preferred.isEmpty() && !ItemStack.isSameItem(display, preferred)) continue;
+            ItemStack extracted = storage.extract(entry.key(), 1, false);
             if (!extracted.isEmpty()) return extracted;
         }
         return ItemStack.EMPTY;
@@ -166,10 +179,13 @@ public class CPacketFillCraftingGrid {
         return stack;
     }
 
-    private static ItemStack tryExtractPlayerInv(AbstractVaultMenu menu, ServerPlayer player, ItemStack requested) {
+    private static ItemStack tryExtractPlayerInv(AbstractVaultMenu menu, ServerPlayer player, Ingredient ing,
+                                                 ItemStack preferred) {
         for (int i = menu.playerSlotsStart; i < menu.craftingSlotsStart; i++) {
             var slot = menu.slots.get(i);
-            if (!slot.mayPickup(player) || !ItemStack.isSameItemSameTags(slot.getItem(), requested)) continue;
+            ItemStack stack = slot.getItem();
+            if (!slot.mayPickup(player) || !ing.test(stack)) continue;
+            if (!preferred.isEmpty() && !ItemStack.isSameItem(stack, preferred)) continue;
             return slot.safeTake(1, 1, player);
         }
         return ItemStack.EMPTY;
