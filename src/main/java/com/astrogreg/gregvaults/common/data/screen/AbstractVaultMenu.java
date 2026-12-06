@@ -1,7 +1,5 @@
 package com.astrogreg.gregvaults.common.data.screen;
 
-import com.astrogreg.gregvaults.common.data.multiblock.VaultMachine;
-import com.astrogreg.gregvaults.common.data.storage.VaultStorage;
 import com.gregtechceu.gtceu.api.item.IGTTool;
 import com.gregtechceu.gtceu.api.item.tool.ToolHelper;
 
@@ -20,6 +18,8 @@ import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.items.ItemStackHandler;
 import net.minecraftforge.network.PacketDistributor;
 
+import com.astrogreg.gregvaults.common.data.multiblock.VaultMachine;
+import com.astrogreg.gregvaults.common.data.storage.VaultStorage;
 import com.astrogreg.gregvaults.network.SPacketVaultCatalog;
 import com.astrogreg.gregvaults.network.VaultNetwork;
 import org.jetbrains.annotations.Nullable;

@@ -1,9 +1,5 @@
 package com.astrogreg.gregvaults;
 
-import com.astrogreg.gregvaults.common.data.config.VaultConfig;
-import com.astrogreg.gregvaults.common.data.multiblock.VaultMachineDefinition;
-import com.astrogreg.gregvaults.common.data.recipe.VaultRecipes;
-import com.astrogreg.gregvaults.common.registry.VaultRegistry;
 import com.gregtechceu.gtceu.api.GTCEuAPI;
 import com.gregtechceu.gtceu.api.data.chemical.material.event.MaterialEvent;
 import com.gregtechceu.gtceu.api.data.chemical.material.event.MaterialRegistryEvent;
@@ -22,8 +18,12 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 
-import com.astrogreg.gregvaults.integration.craftingtweaks.VaultCraftingTweaksCompat;
+import com.astrogreg.gregvaults.common.data.config.VaultConfig;
+import com.astrogreg.gregvaults.common.data.multiblock.VaultMachineDefinition;
+import com.astrogreg.gregvaults.common.data.recipe.VaultRecipes;
+import com.astrogreg.gregvaults.common.registry.VaultRegistry;
 import com.astrogreg.gregvaults.datagen.VaultDatagen;
+import com.astrogreg.gregvaults.integration.craftingtweaks.VaultCraftingTweaksCompat;
 import com.astrogreg.gregvaults.network.VaultNetwork;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;

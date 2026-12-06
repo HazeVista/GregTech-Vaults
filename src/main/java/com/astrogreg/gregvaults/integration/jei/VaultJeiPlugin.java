@@ -3,9 +3,9 @@ package com.astrogreg.gregvaults.integration.jei;
 import net.minecraft.resources.ResourceLocation;
 
 import com.astrogreg.gregvaults.GregTechVaults;
-import com.astrogreg.gregvaults.common.registry.VaultRegistry;
 import com.astrogreg.gregvaults.common.data.screen.VaultContainerMenu;
 import com.astrogreg.gregvaults.common.data.screen.VaultTerminalMenu;
+import com.astrogreg.gregvaults.common.registry.VaultRegistry;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
 import mezz.jei.api.registration.IRecipeTransferRegistration;

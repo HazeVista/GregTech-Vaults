@@ -1,6 +1,5 @@
 package com.astrogreg.gregvaults.network;
 
-import com.astrogreg.gregvaults.common.data.screen.AbstractVaultMenu;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
@@ -8,8 +7,9 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraftforge.network.NetworkEvent;
 
-import java.util.function.Supplier;
+import com.astrogreg.gregvaults.common.data.screen.AbstractVaultMenu;
 
+import java.util.function.Supplier;
 
 public record CPacketVaultCatalogClick(int entryIndex, Item expected, int button, boolean shiftDown) {
 

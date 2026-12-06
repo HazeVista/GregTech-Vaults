@@ -4,9 +4,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 
-import com.astrogreg.gregvaults.network.SPacketVaultCatalog;
 import com.astrogreg.gregvaults.common.data.screen.AbstractVaultMenu;
 import com.astrogreg.gregvaults.common.data.screen.AbstractVaultScreen;
+import com.astrogreg.gregvaults.network.SPacketVaultCatalog;
 
 @OnlyIn(Dist.CLIENT)
 public final class ClientVaultPacketHandlers {

@@ -6,9 +6,9 @@ import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Recipe;
 
+import com.astrogreg.gregvaults.common.data.screen.AbstractVaultMenu;
 import com.astrogreg.gregvaults.network.CPacketFillCraftingGrid;
 import com.astrogreg.gregvaults.network.VaultNetwork;
-import com.astrogreg.gregvaults.common.data.screen.AbstractVaultMenu;
 import mezz.jei.api.gui.ingredient.IRecipeSlotsView;
 import mezz.jei.api.recipe.RecipeIngredientRole;
 import mezz.jei.api.recipe.transfer.IRecipeTransferError;

@@ -135,22 +135,22 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         List<IconButton> buttons = new ArrayList<>();
         buttons.add(new IconButton(BTN_X_OFFSET, 3,
                 Component.literal("Sort: Name"), () -> {
-            nameSortReversed = !nameSortReversed;
-            currentSortMode = VaultSortMode.NAME;
-            currentSortReversed = nameSortReversed;
-            scrollbar.setScrollOffset(0);
-            VaultNetwork.CHANNEL.sendToServer(
-                    CPacketVaultAction.sort(VaultSortMode.NAME, nameSortReversed));
-        }));
+                    nameSortReversed = !nameSortReversed;
+                    currentSortMode = VaultSortMode.NAME;
+                    currentSortReversed = nameSortReversed;
+                    scrollbar.setScrollOffset(0);
+                    VaultNetwork.CHANNEL.sendToServer(
+                            CPacketVaultAction.sort(VaultSortMode.NAME, nameSortReversed));
+                }));
         buttons.add(new IconButton(BTN_X_OFFSET, 3 + BTN_SIZE + BTN_GAP,
                 Component.literal("Sort: Amount"), () -> {
-            amountSortReversed = !amountSortReversed;
-            currentSortMode = VaultSortMode.COUNT;
-            currentSortReversed = amountSortReversed;
-            scrollbar.setScrollOffset(0);
-            VaultNetwork.CHANNEL.sendToServer(
-                    CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
-        }));
+                    amountSortReversed = !amountSortReversed;
+                    currentSortMode = VaultSortMode.COUNT;
+                    currentSortReversed = amountSortReversed;
+                    scrollbar.setScrollOffset(0);
+                    VaultNetwork.CHANNEL.sendToServer(
+                            CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
+                }));
         return buttons;
     }
 
