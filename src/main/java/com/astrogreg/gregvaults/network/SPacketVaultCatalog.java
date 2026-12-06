@@ -7,7 +7,7 @@ import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkEvent;
 
 import com.astrogreg.gregvaults.client.ClientVaultPacketHandlers;
-import com.astrogreg.gregvaults.screen.VaultCatalogEntry;
+import com.astrogreg.gregvaults.common.data.screen.VaultCatalogEntry;
 
 import java.util.ArrayList;
 import java.util.List;

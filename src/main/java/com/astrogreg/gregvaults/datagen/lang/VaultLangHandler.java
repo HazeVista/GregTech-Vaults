@@ -1,6 +1,6 @@
 package com.astrogreg.gregvaults.datagen.lang;
 
-import com.astrogreg.gregvaults.items.WirelessTerminalItem;
+import com.astrogreg.gregvaults.common.data.items.WirelessTerminalItem;
 import com.tterrag.registrate.providers.RegistrateLangProvider;
 
 @SuppressWarnings("all")

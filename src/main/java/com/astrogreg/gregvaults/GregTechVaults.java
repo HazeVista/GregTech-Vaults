@@ -17,12 +17,12 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 
-import com.astrogreg.gregvaults.config.VaultConfig;
+import com.astrogreg.gregvaults.common.data.config.VaultConfig;
 import com.astrogreg.gregvaults.datagen.VaultDatagen;
-import com.astrogreg.gregvaults.multiblock.VaultMachineDefinition;
+import com.astrogreg.gregvaults.common.data.multiblock.VaultMachineDefinition;
 import com.astrogreg.gregvaults.network.VaultNetwork;
-import com.astrogreg.gregvaults.recipe.VaultRecipes;
-import com.astrogreg.gregvaults.registry.VaultRegistry;
+import com.astrogreg.gregvaults.common.data.recipe.VaultRecipes;
+import com.astrogreg.gregvaults.common.registry.VaultRegistry;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 

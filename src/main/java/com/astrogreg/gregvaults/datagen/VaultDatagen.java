@@ -4,7 +4,7 @@ import com.gregtechceu.gtceu.api.registry.registrate.provider.GTBlockstateProvid
 
 import com.astrogreg.gregvaults.datagen.lang.VaultLangHandler;
 import com.astrogreg.gregvaults.datagen.model.VaultModelProvider;
-import com.astrogreg.gregvaults.recipe.GTVaultsRecipes;
+import com.astrogreg.gregvaults.common.data.recipe.GTVaultsRecipes;
 import com.tterrag.registrate.providers.ProviderType;
 
 import static com.astrogreg.gregvaults.GregTechVaults.REGISTRATE;

@@ -18,7 +18,7 @@ import net.minecraftforge.client.event.ModelEvent;
 import net.minecraftforge.client.model.data.ModelData;
 
 import com.astrogreg.gregvaults.GregTechVaults;
-import com.astrogreg.gregvaults.multiblock.VaultMachine;
+import com.astrogreg.gregvaults.common.data.multiblock.VaultMachine;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;

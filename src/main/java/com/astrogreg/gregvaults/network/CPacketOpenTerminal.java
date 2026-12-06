@@ -5,7 +5,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.network.NetworkEvent;
 
-import com.astrogreg.gregvaults.items.WirelessTerminalItem;
+import com.astrogreg.gregvaults.common.data.items.WirelessTerminalItem;
 
 import java.util.function.Supplier;
 

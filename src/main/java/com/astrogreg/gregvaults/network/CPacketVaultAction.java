@@ -4,8 +4,8 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.NetworkEvent;
 
-import com.astrogreg.gregvaults.screen.AbstractVaultMenu;
-import com.astrogreg.gregvaults.screen.VaultSortMode;
+import com.astrogreg.gregvaults.common.data.screen.AbstractVaultMenu;
+import com.astrogreg.gregvaults.common.data.screen.VaultSortMode;
 
 import java.util.function.Supplier;
 

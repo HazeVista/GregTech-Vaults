@@ -10,7 +10,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 import com.astrogreg.gregvaults.GregTechVaults;
-import com.astrogreg.gregvaults.multiblock.VaultMachine;
+import com.astrogreg.gregvaults.common.data.multiblock.VaultMachine;
 
 /**
  * Opens the UI when any block of a formed vault is r-clicked without sneaking

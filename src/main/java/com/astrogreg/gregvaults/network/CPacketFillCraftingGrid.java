@@ -10,8 +10,8 @@ import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraftforge.items.ItemStackHandler;
 import net.minecraftforge.network.NetworkEvent;
 
-import com.astrogreg.gregvaults.screen.AbstractVaultMenu;
-import com.astrogreg.gregvaults.storage.VaultStorage;
+import com.astrogreg.gregvaults.common.data.screen.AbstractVaultMenu;
+import com.astrogreg.gregvaults.common.data.storage.VaultStorage;
 
 import java.util.function.Supplier;
 

@@ -10,7 +10,7 @@ import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
-import com.astrogreg.gregvaults.items.WirelessTerminalItem;
+import com.astrogreg.gregvaults.common.data.items.WirelessTerminalItem;
 import com.astrogreg.gregvaults.network.CPacketOpenTerminal;
 import com.astrogreg.gregvaults.network.VaultNetwork;
 import com.mojang.blaze3d.platform.InputConstants;
