@@ -1,4 +1,4 @@
-package com.astrogreg.gregvaults.compat.jei;
+package com.astrogreg.gregvaults.integration.jei;
 
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;

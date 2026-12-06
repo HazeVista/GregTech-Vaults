@@ -1,5 +1,7 @@
 package com.astrogreg.gregvaults.common.data.screen;
 
+import com.astrogreg.gregvaults.common.data.multiblock.VaultMachine;
+import com.astrogreg.gregvaults.common.data.storage.VaultStorage;
 import com.gregtechceu.gtceu.api.item.IGTTool;
 import com.gregtechceu.gtceu.api.item.tool.ToolHelper;
 
@@ -9,17 +11,17 @@ import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.*;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.items.ItemStackHandler;
 import net.minecraftforge.network.PacketDistributor;
 
-import com.astrogreg.gregvaults.common.data.multiblock.VaultMachine;
 import com.astrogreg.gregvaults.network.SPacketVaultCatalog;
 import com.astrogreg.gregvaults.network.VaultNetwork;
-import com.astrogreg.gregvaults.common.data.storage.VaultStorage;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
@@ -59,13 +61,14 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
 
     private List<VaultCatalogEntry> catalogPage = List.of();
     private List<VaultCatalogEntry> catalogEntries = List.of();
+    private List<VaultStorage.StackKey> catalogKeys = List.of();
     private boolean catalogDirty = true;
+    private boolean catalogFrozen;
     private int catalogTotal;
     private int scrollRow;
     private String searchQuery = "";
     private VaultSortMode sortMode = VaultSortMode.NAME;
     private boolean sortReversed;
-    private boolean catalogFrozen;
 
     private boolean suppressCraftingResultUpdates;
     private boolean deferCraftingBroadcasts;
@@ -174,6 +177,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         this.searchQuery = newQuery;
         this.scrollRow = 0;
         this.catalogEntries = List.of();
+        this.catalogKeys = List.of();
         this.catalogDirty = true;
         sendCatalogPage(player);
     }
@@ -185,6 +189,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         this.sortReversed = reversed;
         this.scrollRow = 0;
         this.catalogEntries = List.of();
+        this.catalogKeys = List.of();
         this.catalogDirty = true;
         sendCatalogPage(player);
     }
@@ -203,6 +208,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         sendCatalogPage(player);
     }
 
+    /** While frozen, catalog entries keep their positions; entries that run out stay as 0 until unfrozen. */
     public void setCatalogFrozen(boolean frozen, ServerPlayer player) {
         if (frozen == catalogFrozen) return;
         catalogFrozen = frozen;
@@ -227,54 +233,78 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
                 new SPacketVaultCatalog(containerId, scrollRow, entries.size(), page));
     }
 
+    private record CatalogRow(VaultStorage.StackKey key, VaultCatalogEntry entry, String name) {}
+
     private List<VaultCatalogEntry> getCatalogEntries(VaultStorage storage) {
         if (!catalogDirty) return catalogEntries;
-        Map<VaultStorage.StackKey, VaultCatalogEntry> current = new HashMap<>();
+
+        Map<VaultStorage.StackKey, CatalogRow> current = new HashMap<>();
         String normalizedQuery = searchQuery.toLowerCase(Locale.ROOT);
         for (VaultStorage.Entry entry : storage.getEntries()) {
             ItemStack stack = entry.displayStack();
-            if (!normalizedQuery.isEmpty() &&
-                    !stack.getHoverName().getString().toLowerCase(Locale.ROOT).contains(normalizedQuery)) {
+            String name = stack.getHoverName().getString();
+            if (!normalizedQuery.isEmpty() && !name.toLowerCase(Locale.ROOT).contains(normalizedQuery)) {
                 continue;
             }
-            current.put(VaultStorage.StackKey.of(stack), new VaultCatalogEntry(stack, entry.count()));
+            current.put(entry.key(), new CatalogRow(entry.key(), new VaultCatalogEntry(stack, entry.count()), name));
         }
 
-        Comparator<VaultCatalogEntry> byName = Comparator
-                .comparing((VaultCatalogEntry entry) -> entry.stack().getHoverName().getString(),
-                        String.CASE_INSENSITIVE_ORDER)
-                .thenComparing(entry -> BuiltInRegistries.ITEM.getKey(entry.stack().getItem()).toString())
-                .thenComparing(entry -> Objects.toString(entry.stack().getTag(), ""));
-        Comparator<VaultCatalogEntry> comparator = sortMode == VaultSortMode.COUNT ?
-                Comparator.comparingLong(VaultCatalogEntry::count).thenComparing(byName) : byName;
+        Comparator<CatalogRow> byName = Comparator
+                .comparing((CatalogRow row) -> row.name(), String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(row -> BuiltInRegistries.ITEM.getKey(row.entry().stack().getItem()).toString())
+                .thenComparing(row -> Objects.toString(row.entry().stack().getTag(), ""));
+        Comparator<CatalogRow> comparator = sortMode == VaultSortMode.COUNT ?
+                Comparator.comparingLong((CatalogRow row) -> row.entry().count()).thenComparing(byName) : byName;
         if (sortReversed) comparator = comparator.reversed();
 
-        List<VaultCatalogEntry> sorted = new ArrayList<>(current.values());
+        List<CatalogRow> sorted = new ArrayList<>(current.values());
         sorted.sort(comparator);
 
-        List<VaultCatalogEntry> entries;
-        if (catalogFrozen && !catalogEntries.isEmpty()) {
-            entries = new ArrayList<>(sorted.size());
-            for (VaultCatalogEntry old : catalogEntries) {
-                VaultCatalogEntry now = current.remove(VaultStorage.StackKey.of(old.stack()));
-                entries.add(now != null ? now : new VaultCatalogEntry(old.stack(), 0));
+        List<CatalogRow> rows;
+        if (catalogFrozen && !catalogEntries.isEmpty() && catalogKeys.size() == catalogEntries.size()) {
+            // Keep the previous order; vanished items stay as 0; new items go at the end.
+            rows = new ArrayList<>(sorted.size());
+            for (int i = 0; i < catalogEntries.size(); i++) {
+                VaultStorage.StackKey oldKey = catalogKeys.get(i);
+                CatalogRow now = current.remove(oldKey);
+                rows.add(now != null ? now :
+                        new CatalogRow(oldKey, new VaultCatalogEntry(catalogEntries.get(i).stack(), 0), ""));
             }
-            for (VaultCatalogEntry added : sorted) {
-                if (current.containsKey(VaultStorage.StackKey.of(added.stack()))) entries.add(added);
+            for (CatalogRow added : sorted) {
+                if (current.containsKey(added.key())) rows.add(added);
             }
         } else {
-            entries = sorted;
+            rows = sorted;
+        }
+
+        List<VaultCatalogEntry> entries = new ArrayList<>(rows.size());
+        List<VaultStorage.StackKey> keys = new ArrayList<>(rows.size());
+        for (CatalogRow row : rows) {
+            entries.add(row.entry());
+            keys.add(row.key());
         }
         catalogEntries = List.copyOf(entries);
+        catalogKeys = List.copyOf(keys);
         catalogDirty = false;
         return catalogEntries;
     }
 
-    public void handleCatalogClick(ServerPlayer player, ItemStack clicked, int button, boolean shiftDown) {
+    public void handleCatalogClick(ServerPlayer player, int entryIndex, Item expected, int button,
+                                   boolean shiftDown) {
         if (!(vaultHandler instanceof VaultStorage storage)) return;
         if (button < 0 || button > 1) return;
 
-        VaultStorage.StackKey key = clicked.isEmpty() ? null : VaultStorage.StackKey.of(clicked);
+        List<VaultCatalogEntry> entries = getCatalogEntries(storage);
+        VaultStorage.StackKey key = null;
+        if (entryIndex >= 0 && entryIndex < entries.size()) {
+            if (entries.get(entryIndex).stack().getItem() == expected) {
+                key = catalogKeys.get(entryIndex);
+            } else if (expected != Items.AIR) {
+                return;
+            }
+        } else if (expected != Items.AIR) {
+            return;
+        }
         if (key != null && storage.getCount(key) <= 0) key = null;
 
         if (machine != null) machine.beginBatch();
@@ -293,13 +323,6 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
             if (machine != null) machine.endBatch();
         }
         broadcastChanges();
-    }
-
-    private VaultStorage.StackKey catalogKey(VaultStorage storage, int entryIndex) {
-        if (entryIndex < 0) return null;
-        List<VaultCatalogEntry> entries = getCatalogEntries(storage);
-        if (entryIndex >= entries.size()) return null;
-        return VaultStorage.StackKey.of(entries.get(entryIndex).stack());
     }
 
     private void moveCatalogStackToInventory(ServerPlayer player, VaultStorage storage, VaultStorage.StackKey key) {

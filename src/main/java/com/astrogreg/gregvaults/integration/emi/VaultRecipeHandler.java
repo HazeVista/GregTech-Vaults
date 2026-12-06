@@ -1,4 +1,4 @@
-package com.astrogreg.gregvaults.compat.emi;
+package com.astrogreg.gregvaults.integration.emi;
 
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.world.inventory.AbstractContainerMenu;

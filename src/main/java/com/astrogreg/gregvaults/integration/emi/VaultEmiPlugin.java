@@ -1,4 +1,4 @@
-package com.astrogreg.gregvaults.compat.emi;
+package com.astrogreg.gregvaults.integration.emi;
 
 import com.astrogreg.gregvaults.common.registry.VaultRegistry;
 import dev.emi.emi.api.EmiEntrypoint;

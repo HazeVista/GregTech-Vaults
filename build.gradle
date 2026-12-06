@@ -163,6 +163,9 @@ dependencies {
     // AE2
     modRuntimeOnly("curse.maven:applied-energistics-2-223794:7148487")
     modRuntimeOnly("curse.maven:guideme-1173950:8204776")
+
+    // Crafting Tweaks
+    modCompileOnly("curse.maven:crafting-tweaks-233071:6784525")
 }
 
 // See com.example.examplemod.mixin.DummyMixin for information about mixins

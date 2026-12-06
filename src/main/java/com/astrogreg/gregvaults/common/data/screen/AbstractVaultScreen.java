@@ -7,7 +7,8 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
 
 import com.astrogreg.gregvaults.GregTechVaults;
@@ -20,6 +21,7 @@ import org.lwjgl.glfw.GLFW;
 import java.util.ArrayList;
 import java.util.List;
 
+@SuppressWarnings("all")
 public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends AbstractContainerScreen<T> {
 
     protected static final ResourceLocation TEXTURE = new ResourceLocation("minecraft",
@@ -133,22 +135,22 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         List<IconButton> buttons = new ArrayList<>();
         buttons.add(new IconButton(BTN_X_OFFSET, 3,
                 Component.literal("Sort: Name"), () -> {
-                    nameSortReversed = !nameSortReversed;
-                    currentSortMode = VaultSortMode.NAME;
-                    currentSortReversed = nameSortReversed;
-                    scrollbar.setScrollOffset(0);
-                    VaultNetwork.CHANNEL.sendToServer(
-                            CPacketVaultAction.sort(VaultSortMode.NAME, nameSortReversed));
-                }));
+            nameSortReversed = !nameSortReversed;
+            currentSortMode = VaultSortMode.NAME;
+            currentSortReversed = nameSortReversed;
+            scrollbar.setScrollOffset(0);
+            VaultNetwork.CHANNEL.sendToServer(
+                    CPacketVaultAction.sort(VaultSortMode.NAME, nameSortReversed));
+        }));
         buttons.add(new IconButton(BTN_X_OFFSET, 3 + BTN_SIZE + BTN_GAP,
                 Component.literal("Sort: Amount"), () -> {
-                    amountSortReversed = !amountSortReversed;
-                    currentSortMode = VaultSortMode.COUNT;
-                    currentSortReversed = amountSortReversed;
-                    scrollbar.setScrollOffset(0);
-                    VaultNetwork.CHANNEL.sendToServer(
-                            CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
-                }));
+            amountSortReversed = !amountSortReversed;
+            currentSortMode = VaultSortMode.COUNT;
+            currentSortReversed = amountSortReversed;
+            scrollbar.setScrollOffset(0);
+            VaultNetwork.CHANNEL.sendToServer(
+                    CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
+        }));
         return buttons;
     }
 
@@ -318,9 +320,10 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
                 List<VaultCatalogEntry> page = menu.getCatalogPage();
                 boolean hasEntry = catalogIndex < page.size();
                 if (hasEntry || !menu.getCarried().isEmpty()) {
-                    ItemStack clicked = hasEntry ? page.get(catalogIndex).stack() : ItemStack.EMPTY;
+                    int entryIndex = menu.getScrollRow() * AbstractVaultMenu.COLS + catalogIndex;
+                    Item expected = hasEntry ? page.get(catalogIndex).stack().getItem() : Items.AIR;
                     VaultNetwork.CHANNEL.sendToServer(
-                            new CPacketVaultCatalogClick(clicked, button, hasShiftDown()));
+                            new CPacketVaultCatalogClick(entryIndex, expected, button, hasShiftDown()));
                     return true;
                 }
             }

@@ -1,4 +1,4 @@
-package com.astrogreg.gregvaults.compat.jade;
+package com.astrogreg.gregvaults.integration.jade;
 
 import com.gregtechceu.gtceu.api.blockentity.MetaMachineBlockEntity;
 
