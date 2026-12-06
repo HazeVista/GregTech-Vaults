@@ -48,7 +48,7 @@ public record SPacketVaultCatalog(int containerId, int scrollRow, int totalEntri
         for (int i = 0; i < size; i++) {
             ItemStack stack = buf.readItem();
             long count = buf.readVarLong();
-            if (stack.isEmpty() || count <= 0) throw new IllegalArgumentException("Invalid vault catalog entry");
+            if (stack.isEmpty() || count < 0) throw new IllegalArgumentException("Invalid vault catalog entry");
             entries.add(new VaultCatalogEntry(stack, count));
         }
         return new SPacketVaultCatalog(containerId, scrollRow, totalEntries, entries);

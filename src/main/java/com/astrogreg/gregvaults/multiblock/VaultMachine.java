@@ -19,6 +19,8 @@ import net.minecraft.world.MenuProvider;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraftforge.network.NetworkHooks;
@@ -28,9 +30,12 @@ import com.astrogreg.gregvaults.blocks.VaultCoreBlock.CoreTier;
 import com.astrogreg.gregvaults.config.VaultConfig;
 import com.astrogreg.gregvaults.screen.AbstractVaultMenu;
 import com.astrogreg.gregvaults.screen.VaultContainerMenu;
+import com.astrogreg.gregvaults.storage.VaultItemView;
 import com.astrogreg.gregvaults.storage.VaultStorage;
 
 import java.util.List;
+
+import static com.gregtechceu.gtceu.api.pattern.util.RelativeDirection.*;
 
 public class VaultMachine
                           extends MultiblockControllerMachine
@@ -72,6 +77,7 @@ public class VaultMachine
     private final VaultTier vaultTier;
     private int totalSlots = 0;
     private VaultStorage itemHandler;
+    private VaultItemView itemView;
     private ItemStack[] legacyCraftingItems = new ItemStack[9];
 
     private int batchDepth = 0;
@@ -153,6 +159,14 @@ public class VaultMachine
         return itemHandler;
     }
 
+    // Compact one-slot-per-item view for other mods like pipes, crafting stations, etc
+    public VaultItemView getItemView() {
+        if (itemView == null || itemView.getStorage() != itemHandler) {
+            itemView = new VaultItemView(itemHandler);
+        }
+        return itemView;
+    }
+
     @Override
     public void onStructureFormed() {
         super.onStructureFormed();
@@ -200,7 +214,7 @@ public class VaultMachine
                 if (overflow.isEmpty()) continue;
                 while (!overflow.isEmpty()) {
                     int take = Math.min(overflow.getMaxStackSize(), overflow.getCount());
-                    net.minecraft.world.level.block.Block.popResource(serverLevel, pos, overflow.copyWithCount(take));
+                    Block.popResource(serverLevel, pos, overflow.copyWithCount(take));
                     overflow.shrink(take);
                 }
             }
@@ -219,7 +233,7 @@ public class VaultMachine
     @Override
     public InteractionResult onUse(
                                    BlockState state,
-                                   net.minecraft.world.level.Level level,
+                                   Level level,
                                    BlockPos pos,
                                    Player player,
                                    InteractionHand hand,
@@ -250,8 +264,6 @@ public class VaultMachine
         return InteractionResult.SUCCESS;
     }
 
-    // ---- structure block -> controller lookup (server side) ----
-
     private static final java.util.Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, java.util.Map<Long, BlockPos>> STRUCTURE_INDEX = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.List<Long> indexedPositions = new java.util.ArrayList<>();
 
@@ -277,18 +289,17 @@ public class VaultMachine
         Direction facing = getFrontFacing();
         Direction upward = getUpwardsFacing();
         boolean flipped = isFlipped();
-        Direction back = com.gregtechceu.gtceu.api.pattern.util.RelativeDirection.BACK.getRelative(facing, upward,
+        Direction back = BACK.getRelative(facing, upward,
                 flipped);
-        Direction right = com.gregtechceu.gtceu.api.pattern.util.RelativeDirection.RIGHT.getRelative(facing, upward,
+        Direction right = RIGHT.getRelative(facing, upward,
                 flipped);
-        Direction up = com.gregtechceu.gtceu.api.pattern.util.RelativeDirection.UP.getRelative(facing, upward, flipped);
+        Direction up = UP.getRelative(facing, upward, flipped);
         Direction left = right.getOpposite();
         Direction down = up.getOpposite();
 
         var map = STRUCTURE_INDEX.computeIfAbsent(level.dimension(),
                 k -> new java.util.concurrent.ConcurrentHashMap<>());
         BlockPos origin = getPos().immutable();
-        // Pattern is 5 deep (controller on the front layer), 5 tall and 5 wide, controller centred.
         for (int d = 0; d <= 4; d++) {
             for (int h = -2; h <= 2; h++) {
                 for (int w = -2; w <= 2; w++) {
@@ -480,11 +491,11 @@ public class VaultMachine
         Direction upward = getUpwardsFacing();
         boolean flipped = isFlipped();
 
-        Direction back = com.gregtechceu.gtceu.api.pattern.util.RelativeDirection.BACK.getRelative(facing, upward,
+        Direction back = BACK.getRelative(facing, upward,
                 flipped);
-        Direction right = com.gregtechceu.gtceu.api.pattern.util.RelativeDirection.RIGHT.getRelative(facing, upward,
+        Direction right = RIGHT.getRelative(facing, upward,
                 flipped);
-        Direction up = com.gregtechceu.gtceu.api.pattern.util.RelativeDirection.UP.getRelative(facing, upward, flipped);
+        Direction up = UP.getRelative(facing, upward, flipped);
         Direction left = right.getOpposite();
         Direction down = up.getOpposite();
 

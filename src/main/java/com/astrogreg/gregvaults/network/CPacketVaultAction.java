@@ -14,7 +14,8 @@ public class CPacketVaultAction {
     public enum Type {
         SCROLL,
         SEARCH,
-        SORT
+        SORT,
+        FREEZE
     }
 
     private final Type type;
@@ -22,6 +23,7 @@ public class CPacketVaultAction {
     private final int scrollRow;
     private final String query;
     private final VaultSortMode sortMode;
+    // Doubles as the "frozen" flag for FREEZE packets.
     private final boolean sortReversed;
 
     private CPacketVaultAction(Type type, int scrollRow, String query,
@@ -45,6 +47,10 @@ public class CPacketVaultAction {
         return new CPacketVaultAction(Type.SORT, 0, "", mode, reversed);
     }
 
+    public static CPacketVaultAction freeze(boolean frozen) {
+        return new CPacketVaultAction(Type.FREEZE, 0, "", VaultSortMode.NAME, frozen);
+    }
+
     public static void encode(CPacketVaultAction packet, FriendlyByteBuf buf) {
         buf.writeEnum(packet.type);
         switch (packet.type) {
@@ -54,6 +60,7 @@ public class CPacketVaultAction {
                 buf.writeEnum(packet.sortMode);
                 buf.writeBoolean(packet.sortReversed);
             }
+            case FREEZE -> buf.writeBoolean(packet.sortReversed);
         }
     }
 
@@ -63,6 +70,7 @@ public class CPacketVaultAction {
             case SCROLL -> scroll(buf.readVarInt());
             case SEARCH -> search(buf.readUtf(64));
             case SORT -> sort(buf.readEnum(VaultSortMode.class), buf.readBoolean());
+            case FREEZE -> freeze(buf.readBoolean());
         };
     }
 
@@ -76,6 +84,7 @@ public class CPacketVaultAction {
                 case SCROLL -> menu.setScrollRow(packet.scrollRow, player);
                 case SEARCH -> menu.setSearch(packet.query, player);
                 case SORT -> menu.setSort(packet.sortMode, packet.sortReversed, player);
+                case FREEZE -> menu.setCatalogFrozen(packet.sortReversed, player);
             }
         });
         ctx.get().setPacketHandled(true);

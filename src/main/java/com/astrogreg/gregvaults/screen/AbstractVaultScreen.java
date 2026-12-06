@@ -7,6 +7,7 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 
 import com.astrogreg.gregvaults.GregTechVaults;
@@ -70,6 +71,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     private boolean currentSortReversed;
     private boolean nameSortReversed;
     private boolean amountSortReversed;
+    private boolean freezeSent;
 
     protected AbstractVaultScreen(T menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
@@ -163,6 +165,16 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     }
 
     @Override
+    protected void containerTick() {
+        super.containerTick();
+        boolean shift = hasShiftDown();
+        if (shift != freezeSent) {
+            freezeSent = shift;
+            VaultNetwork.CHANNEL.sendToServer(CPacketVaultAction.freeze(shift));
+        }
+    }
+
+    @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         renderBackground(graphics);
         super.render(graphics, mouseX, mouseY, partialTick);
@@ -190,7 +202,8 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
 
             VaultCatalogEntry entry = entries.get(index);
             graphics.renderItem(entry.stack(), x, y);
-            if (entry.count() > 1) renderCount(graphics, x, y, entry.count());
+            graphics.renderItemDecorations(font, entry.stack(), x, y, null);
+            if (entry.count() != 1) renderCount(graphics, x, y, entry.count());
         }
     }
 
@@ -302,11 +315,12 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         if (button == 0 || button == 1) {
             int catalogIndex = catalogIndexAt(mouseX, mouseY);
             if (catalogIndex >= 0) {
-                boolean hasEntry = catalogIndex < menu.getCatalogPage().size();
+                List<VaultCatalogEntry> page = menu.getCatalogPage();
+                boolean hasEntry = catalogIndex < page.size();
                 if (hasEntry || !menu.getCarried().isEmpty()) {
-                    int entryIndex = menu.getScrollRow() * AbstractVaultMenu.COLS + catalogIndex;
+                    ItemStack clicked = hasEntry ? page.get(catalogIndex).stack() : ItemStack.EMPTY;
                     VaultNetwork.CHANNEL.sendToServer(
-                            new CPacketVaultCatalogClick(entryIndex, button, hasShiftDown()));
+                            new CPacketVaultCatalogClick(clicked, button, hasShiftDown()));
                     return true;
                 }
             }

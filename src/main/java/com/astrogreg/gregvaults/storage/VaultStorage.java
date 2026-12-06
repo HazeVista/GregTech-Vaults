@@ -15,6 +15,7 @@ public final class VaultStorage extends ItemStackHandler {
     private final Map<StackKey, Long> itemCounts = new HashMap<>();
     private final IntConsumer changeListener;
     private ItemStack[] indexedStacks;
+    private int modCount;
 
     public VaultStorage(int slots, IntConsumer changeListener) {
         super(slots);
@@ -26,6 +27,10 @@ public final class VaultStorage extends ItemStackHandler {
         ItemStack[] stacks = new ItemStack[size];
         Arrays.fill(stacks, ItemStack.EMPTY);
         return stacks;
+    }
+
+    public int getModCount() {
+        return modCount;
     }
 
     public List<Entry> getEntries() {
@@ -81,6 +86,7 @@ public final class VaultStorage extends ItemStackHandler {
     }
 
     public void rebuildIndex() {
+        modCount++;
         itemCounts.clear();
         indexedStacks = emptyStacks(getSlots());
         for (int slot = 0; slot < getSlots(); slot++) {
@@ -93,6 +99,7 @@ public final class VaultStorage extends ItemStackHandler {
     @Override
     public void setSize(int size) {
         super.setSize(size);
+        modCount++;
         itemCounts.clear();
         indexedStacks = emptyStacks(size);
     }
@@ -104,6 +111,7 @@ public final class VaultStorage extends ItemStackHandler {
 
     @Override
     protected void onContentsChanged(int slot) {
+        modCount++;
         ItemStack previous = indexedStacks[slot];
         addToIndex(previous, -previous.getCount());
 

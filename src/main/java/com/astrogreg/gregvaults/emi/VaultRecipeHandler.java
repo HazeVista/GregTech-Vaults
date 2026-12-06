@@ -39,7 +39,7 @@ public class VaultRecipeHandler<T extends AbstractContainerMenu>
         List<EmiStack> stacks = new ArrayList<>();
         if (menu instanceof AbstractVaultMenu m) {
             for (var entry : m.getCatalogPage()) {
-                stacks.add(EmiStack.of(entry.stack()));
+                stacks.add(EmiStack.of(entry.stack(), entry.count()));
             }
             for (int i = m.playerSlotsStart; i < m.craftingSlotsStart; i++) {
                 Slot slot = menu.slots.get(i);
