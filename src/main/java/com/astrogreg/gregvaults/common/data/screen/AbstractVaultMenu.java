@@ -3,6 +3,7 @@ package com.astrogreg.gregvaults.common.data.screen;
 import com.gregtechceu.gtceu.api.item.IGTTool;
 import com.gregtechceu.gtceu.api.item.tool.ToolHelper;
 
+import net.minecraft.core.NonNullList;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
@@ -12,6 +13,7 @@ import net.minecraft.world.inventory.*;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.items.IItemHandler;
@@ -21,6 +23,7 @@ import net.minecraftforge.network.PacketDistributor;
 import com.astrogreg.gregvaults.common.data.multiblock.VaultMachine;
 import com.astrogreg.gregvaults.common.data.storage.VaultStorage;
 import com.astrogreg.gregvaults.network.SPacketVaultCatalog;
+import com.astrogreg.gregvaults.network.SPacketVaultInventory;
 import com.astrogreg.gregvaults.network.VaultNetwork;
 import org.jetbrains.annotations.Nullable;
 
@@ -70,6 +73,16 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
     private VaultSortMode sortMode = VaultSortMode.NAME;
     private boolean sortReversed;
 
+    private final Map<VaultStorage.StackKey, String> nameCache = new HashMap<>();
+    private CraftingRecipe cachedRecipe;
+
+    private static final int EMI_SYNC_INTERVAL_TICKS = 5;
+    @Nullable
+    private ServerPlayer emiPlayer;
+    private final Map<VaultStorage.StackKey, Long> emiSent = new HashMap<>();
+    private int emiLastMod = -1;
+    private long emiNextTick;
+
     private boolean suppressCraftingResultUpdates;
     private boolean deferCraftingBroadcasts;
     private int lastGridHash;
@@ -81,7 +94,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         this.playerInventory = playerInventory;
         this.vaultHandler = vaultHandler;
         this.machine = machine;
-        this.totalSlots = Math.max(0, totalSlots);
+        this.totalSlots = Math.max(0, vaultHandler instanceof VaultStorage storage ? storage.getCapacity() : totalSlots);
 
         int usedRows = Math.max(1, (int) Math.ceil(this.totalSlots / (double) COLS));
         this.visibleRows = Math.min(usedRows, MAX_ROWS);
@@ -240,13 +253,21 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
 
         Map<VaultStorage.StackKey, CatalogRow> current = new HashMap<>();
         String normalizedQuery = searchQuery.toLowerCase(Locale.ROOT);
-        for (VaultStorage.Entry entry : storage.getEntries()) {
+        List<VaultStorage.Entry> storageEntries = storage.getEntries();
+        for (VaultStorage.Entry entry : storageEntries) {
             ItemStack stack = entry.displayStack();
-            String name = stack.getHoverName().getString();
+            String name = nameCache.get(entry.key());
+            if (name == null) {
+                name = stack.getHoverName().getString();
+                nameCache.put(entry.key(), name);
+            }
             if (!normalizedQuery.isEmpty() && !name.toLowerCase(Locale.ROOT).contains(normalizedQuery)) {
                 continue;
             }
             current.put(entry.key(), new CatalogRow(entry.key(), new VaultCatalogEntry(stack, entry.count()), name));
+        }
+        if (nameCache.size() > storageEntries.size() * 2 + 1024) {
+            nameCache.keySet().removeIf(key -> storage.getCount(key) <= 0);
         }
 
         Comparator<CatalogRow> byName = Comparator
@@ -382,6 +403,53 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         return capacity;
     }
 
+    public void setEmiSync(boolean enabled, ServerPlayer player) {
+        emiSent.clear();
+        emiLastMod = -1;
+        emiNextTick = 0;
+        emiPlayer = enabled ? player : null;
+        if (enabled) syncEmiInventory(true);
+    }
+
+    @Override
+    public void broadcastChanges() {
+        super.broadcastChanges();
+        if (emiPlayer != null && vaultHandler instanceof VaultStorage storage &&
+                storage.getModCount() != emiLastMod) {
+            long now = emiPlayer.level().getGameTime();
+            if (now >= emiNextTick) {
+                emiNextTick = now + EMI_SYNC_INTERVAL_TICKS;
+                syncEmiInventory(false);
+            }
+        }
+    }
+
+    private void syncEmiInventory(boolean reset) {
+        ServerPlayer target = emiPlayer;
+        if (target == null || !(vaultHandler instanceof VaultStorage storage)) return;
+
+        List<SPacketVaultInventory.Entry> changes = new ArrayList<>();
+        storage.forEachCount((key, count) -> {
+            Long sent = emiSent.get(key);
+            if (sent == null || sent.longValue() != count.longValue()) {
+                changes.add(new SPacketVaultInventory.Entry(key, count));
+            }
+        });
+        for (VaultStorage.StackKey key : emiSent.keySet()) {
+            if (storage.getCount(key) <= 0) changes.add(new SPacketVaultInventory.Entry(key, 0));
+        }
+        for (SPacketVaultInventory.Entry change : changes) {
+            if (change.count() <= 0) emiSent.remove(change.key());
+            else emiSent.put(change.key(), change.count());
+        }
+        emiLastMod = storage.getModCount();
+
+        if (changes.isEmpty() && !reset) return;
+        for (SPacketVaultInventory packet : SPacketVaultInventory.split(containerId, reset, changes)) {
+            VaultNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> target), packet);
+        }
+    }
+
     public void refreshCraftingResult() {
         updateCraftingResult();
         broadcastChanges();
@@ -422,9 +490,17 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
 
     private void updateCraftingResult() {
         Level level = playerInventory.player.level();
-        var recipe = level.getRecipeManager()
-                .getRecipeFor(RecipeType.CRAFTING, craftingGrid, level)
-                .orElse(null);
+        CraftingRecipe recipe;
+        CraftingRecipe cached = cachedRecipe;
+        if (cached != null && level.getRecipeManager().byKey(cached.getId()).orElse(null) == cached &&
+                cached.matches(craftingGrid, level)) {
+            recipe = cached;
+        } else {
+            recipe = level.getRecipeManager()
+                    .getRecipeFor(RecipeType.CRAFTING, craftingGrid, level)
+                    .orElse(null);
+            if (recipe != null) cachedRecipe = recipe;
+        }
         craftingResult.setRecipeUsed(recipe);
         craftingResult.setItem(0,
                 recipe == null ? ItemStack.EMPTY : recipe.assemble(craftingGrid, level.registryAccess()));
@@ -550,6 +626,8 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
 
     @Override
     public void removed(Player player) {
+        emiPlayer = null;
+        emiSent.clear();
         if (!player.level().isClientSide) {
             returnCraftingGrid(player);
             if (machine != null && player instanceof ServerPlayer serverPlayer) {
@@ -605,16 +683,50 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         @Override
         public void onTake(Player player, ItemStack stack) {
             snapshotGridIngredients();
-            super.onTake(player, stack);
-            applyCraftingToolDamageToGrid(player);
 
             if (machine != null) machine.beginBatch();
             beginCraftingGridBulkUpdate();
             try {
+                takeCraftedItem(player, stack);
+                applyCraftingToolDamageToGrid(player);
                 refillGridFromVault();
             } finally {
                 endCraftingGridBulkUpdate();
                 if (machine != null) machine.endBatch();
+            }
+        }
+
+        private void takeCraftedItem(Player player, ItemStack stack) {
+            checkTakeAchievements(stack);
+            Level level = player.level();
+            net.minecraftforge.common.ForgeHooks.setCraftingPlayer(player);
+            NonNullList<ItemStack> remaining;
+            try {
+                CraftingRecipe recipe = cachedRecipe;
+                remaining = recipe != null && recipe.matches(craftingGrid, level) ?
+                        recipe.getRemainingItems(craftingGrid) :
+                        level.getRecipeManager().getRemainingItemsFor(RecipeType.CRAFTING, craftingGrid, level);
+            } finally {
+                net.minecraftforge.common.ForgeHooks.setCraftingPlayer(null);
+            }
+
+            for (int i = 0; i < remaining.size(); i++) {
+                ItemStack inGrid = craftingGrid.getItem(i);
+                ItemStack leftover = remaining.get(i);
+                if (!inGrid.isEmpty()) {
+                    craftingGrid.removeItem(i, 1);
+                    inGrid = craftingGrid.getItem(i);
+                }
+                if (leftover.isEmpty()) continue;
+
+                if (inGrid.isEmpty()) {
+                    craftingGrid.setItem(i, leftover);
+                } else if (ItemStack.isSameItemSameTags(inGrid, leftover)) {
+                    leftover.grow(inGrid.getCount());
+                    craftingGrid.setItem(i, leftover);
+                } else if (!player.getInventory().add(leftover)) {
+                    player.drop(leftover, false);
+                }
             }
         }
     }

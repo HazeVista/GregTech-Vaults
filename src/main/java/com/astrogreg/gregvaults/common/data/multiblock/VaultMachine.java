@@ -38,8 +38,8 @@ import java.util.List;
 import static com.gregtechceu.gtceu.api.pattern.util.RelativeDirection.*;
 
 public class VaultMachine
-                          extends MultiblockControllerMachine
-                          implements IDropSaveMachine, IMachineModifyDrops {
+        extends MultiblockControllerMachine
+        implements IDropSaveMachine, IMachineModifyDrops {
 
     private static final int MAX_STORAGE_SLOTS = 1_000_000;
 
@@ -148,11 +148,7 @@ public class VaultMachine
     }
 
     public int getAvailableSlots() {
-        int empty = 0;
-        for (int i = 0; i < itemHandler.getSlots(); i++) {
-            if (itemHandler.getStackInSlot(i).isEmpty()) empty++;
-        }
-        return empty;
+        return (int) itemHandler.getFreeSlots();
     }
 
     public VaultStorage getItemHandler() {
@@ -173,7 +169,7 @@ public class VaultMachine
         int newSlots = countSlots();
         totalSlots = newSlots;
 
-        if (itemHandler.getSlots() != newSlots) {
+        if (itemHandler.getCapacity() != newSlots) {
             kickPlayersAndResize(newSlots);
         }
         recoverLegacyCraftingItems();
@@ -207,37 +203,26 @@ public class VaultMachine
     }
 
     private void resizeHandler(int newSize) {
-        if (newSize < itemHandler.getSlots() && getLevel() instanceof ServerLevel serverLevel) {
+        itemHandler.setCapacity(newSize);
+        List<ItemStack> overflow = itemHandler.drainOverflow();
+        if (getLevel() instanceof ServerLevel serverLevel) {
             BlockPos pos = getPos();
-            for (int i = newSize; i < itemHandler.getSlots(); i++) {
-                ItemStack overflow = itemHandler.getStackInSlot(i);
-                if (overflow.isEmpty()) continue;
-                while (!overflow.isEmpty()) {
-                    int take = Math.min(overflow.getMaxStackSize(), overflow.getCount());
-                    Block.popResource(serverLevel, pos, overflow.copyWithCount(take));
-                    overflow.shrink(take);
-                }
+            for (ItemStack stack : overflow) {
+                Block.popResource(serverLevel, pos, stack);
             }
         }
-
-        VaultStorage newHandler = createHandler(newSize);
-        int copyCount = Math.min(itemHandler.getSlots(), newSize);
-        for (int i = 0; i < copyCount; i++) {
-            newHandler.setStackInSlot(i, itemHandler.getStackInSlot(i));
-        }
-        itemHandler = newHandler;
         activeViewers.clear();
         markDirty();
     }
 
     @Override
     public InteractionResult onUse(
-                                   BlockState state,
-                                   Level level,
-                                   BlockPos pos,
-                                   Player player,
-                                   InteractionHand hand,
-                                   BlockHitResult hit) {
+            BlockState state,
+            Level level,
+            BlockPos pos,
+            Player player,
+            InteractionHand hand,
+            BlockHitResult hit) {
         if (!level.isClientSide && player instanceof ServerPlayer serverPlayer) {
             InteractionResult result = openUi(serverPlayer);
             if (result != InteractionResult.SUCCESS) return result;
@@ -342,16 +327,15 @@ public class VaultMachine
 
     private void serializeItemsToTag(CompoundTag tag) {
         net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
-        for (int i = 0; i < itemHandler.getSlots(); i++) {
-            net.minecraft.world.item.ItemStack stack = itemHandler.getStackInSlot(i);
-            if (stack.isEmpty()) continue;
-            net.minecraft.nbt.CompoundTag entry = new net.minecraft.nbt.CompoundTag();
-            entry.putInt("Slot", i);
-            stack.save(entry);
-            list.add(entry);
-        }
-        tag.put("VaultSlots", list);
+        itemHandler.forEachCount((key, count) -> {
+            net.minecraft.nbt.CompoundTag itemEntry = new net.minecraft.nbt.CompoundTag();
+            key.createStack().save(itemEntry);
+            itemEntry.putLong("Cnt", count);
+            list.add(itemEntry);
+        });
+        tag.put("VaultEntries", list);
         tag.putInt("TotalSlots", totalSlots);
+        tag.remove("VaultSlots");
         tag.remove("VaultItems");
 
         net.minecraft.nbt.ListTag craftList = new net.minecraft.nbt.ListTag();
@@ -367,23 +351,29 @@ public class VaultMachine
     }
 
     private void deserializeItemsFromTag(CompoundTag tag) {
-        if (tag.contains("VaultSlots", net.minecraft.nbt.Tag.TAG_LIST)) {
-            net.minecraft.nbt.ListTag list = tag.getList("VaultSlots", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        if (tag.contains("VaultEntries", net.minecraft.nbt.Tag.TAG_LIST)) {
+            net.minecraft.nbt.ListTag list = tag.getList("VaultEntries", net.minecraft.nbt.Tag.TAG_COMPOUND);
             for (int i = 0; i < list.size(); i++) {
                 net.minecraft.nbt.CompoundTag entry = list.getCompound(i);
-                int slot = entry.getInt("Slot");
-                if (slot >= 0 && slot < itemHandler.getSlots()) {
-                    itemHandler.setStackInSlot(slot, net.minecraft.world.item.ItemStack.of(entry));
+                ItemStack stack = ItemStack.of(entry);
+                long count = entry.getLong("Cnt");
+                if (!stack.isEmpty() && count > 0) {
+                    itemHandler.load(VaultStorage.StackKey.of(stack), count);
                 }
             }
-        } else if (tag.contains("VaultItems", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
-            net.minecraft.nbt.ListTag list = tag.getCompound("VaultItems")
-                    .getList("Items", net.minecraft.nbt.Tag.TAG_COMPOUND);
-            for (int i = 0; i < list.size(); i++) {
-                net.minecraft.nbt.CompoundTag entry = list.getCompound(i);
-                int slot = entry.getInt("Slot");
-                if (slot >= 0 && slot < itemHandler.getSlots()) {
-                    itemHandler.setStackInSlot(slot, ItemStack.of(entry));
+        } else {
+            net.minecraft.nbt.ListTag legacy = null;
+            if (tag.contains("VaultSlots", net.minecraft.nbt.Tag.TAG_LIST)) {
+                legacy = tag.getList("VaultSlots", net.minecraft.nbt.Tag.TAG_COMPOUND);
+            } else if (tag.contains("VaultItems", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+                legacy = tag.getCompound("VaultItems").getList("Items", net.minecraft.nbt.Tag.TAG_COMPOUND);
+            }
+            if (legacy != null) {
+                for (int i = 0; i < legacy.size(); i++) {
+                    ItemStack stack = ItemStack.of(legacy.getCompound(i));
+                    if (!stack.isEmpty()) {
+                        itemHandler.load(VaultStorage.StackKey.of(stack), stack.getCount());
+                    }
                 }
             }
         }
@@ -448,16 +438,17 @@ public class VaultMachine
     private void dropInventoryContents(List<ItemStack> drops) {
         if (itemHandler == null) return;
 
-        for (int slot = 0; slot < itemHandler.getSlots(); slot++) {
-            ItemStack stack = itemHandler.getStackInSlot(slot);
-            if (stack.isEmpty()) continue;
-            while (!stack.isEmpty()) {
-                int take = Math.min(stack.getMaxStackSize(), stack.getCount());
-                drops.add(stack.copyWithCount(take));
-                stack.shrink(take);
+        for (VaultStorage.Entry entry : itemHandler.getEntries()) {
+            ItemStack template = entry.key().createStack();
+            int max = entry.key().maxStackSize();
+            long remaining = entry.count();
+            while (remaining > 0) {
+                int take = (int) Math.min(max, remaining);
+                drops.add(template.copyWithCount(take));
+                remaining -= take;
             }
-            itemHandler.setStackInSlot(slot, ItemStack.EMPTY);
         }
+        itemHandler.clear();
         for (int slot = 0; slot < legacyCraftingItems.length; slot++) {
             ItemStack stack = legacyCraftingItems[slot];
             if (stack.isEmpty()) continue;

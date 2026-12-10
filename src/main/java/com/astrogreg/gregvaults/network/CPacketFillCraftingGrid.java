@@ -7,7 +7,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.ShapedRecipe;
-import net.minecraftforge.items.ItemStackHandler;
 import net.minecraftforge.network.NetworkEvent;
 
 import com.astrogreg.gregvaults.common.data.screen.AbstractVaultMenu;
@@ -43,10 +42,10 @@ public class CPacketFillCraftingGrid {
             ServerPlayer player = ctx.get().getSender();
             if (player == null || player.isSpectator()) return;
             if (!(player.containerMenu instanceof AbstractVaultMenu menu) || !menu.stillValid(player)) return;
-            if (!(menu.vaultHandler instanceof ItemStackHandler vaultHandler)) return;
+            if (!(menu.vaultHandler instanceof VaultStorage storage)) return;
 
             Ingredient[] grid = resolveGrid(packet, player);
-            fillCraftingGrid(menu, vaultHandler, grid, alignTemplate(grid, packet.template), player);
+            fillCraftingGrid(menu, storage, grid, alignTemplate(grid, packet.template), player);
         });
         ctx.get().setPacketHandled(true);
     }
@@ -109,7 +108,7 @@ public class CPacketFillCraftingGrid {
         return aligned;
     }
 
-    private static void fillCraftingGrid(AbstractVaultMenu menu, ItemStackHandler vaultHandler,
+    private static void fillCraftingGrid(AbstractVaultMenu menu, VaultStorage storage,
                                          Ingredient[] grid, ItemStack[] template, ServerPlayer player) {
         if (menu.machine != null)
             menu.machine.beginBatch();
@@ -118,7 +117,7 @@ public class CPacketFillCraftingGrid {
             for (int g = 0; g < menu.craftingGrid.getContainerSize(); g++) {
                 ItemStack existing = menu.craftingGrid.getItem(g);
                 if (existing.isEmpty()) continue;
-                ItemStack remaining = tryInsertVault(vaultHandler, existing.copy());
+                ItemStack remaining = storage.insert(existing.copy(), false);
                 if (!remaining.isEmpty()) {
                     if (!player.getInventory().add(remaining)) {
                         player.drop(remaining, false);
@@ -132,7 +131,8 @@ public class CPacketFillCraftingGrid {
                 if (ing == null || ing.isEmpty()) continue;
                 ItemStack preferred = template[g];
 
-                ItemStack pulled = tryExtractVault(vaultHandler, ing, preferred);
+                ItemStack pulled = extractMatching(storage, ing, preferred);
+                if (pulled.isEmpty() && !preferred.isEmpty()) pulled = extractMatching(storage, ing, ItemStack.EMPTY);
                 if (pulled.isEmpty()) pulled = tryExtractPlayerInv(menu, player, ing, preferred);
                 if (!pulled.isEmpty()) {
                     menu.craftingGrid.setItem(g, pulled);
@@ -144,23 +144,16 @@ public class CPacketFillCraftingGrid {
         }
     }
 
-    private static ItemStack tryExtractVault(ItemStackHandler handler, Ingredient ing, ItemStack preferred) {
-        if (handler instanceof VaultStorage storage) {
-            ItemStack byPreferred = extractMatching(storage, ing, preferred);
-            if (!byPreferred.isEmpty()) return byPreferred;
-            return extractMatching(storage, ing, ItemStack.EMPTY);
-        }
-        for (int v = 0; v < handler.getSlots(); v++) {
-            ItemStack s = handler.getStackInSlot(v);
-            if (!ing.test(s)) continue;
-            if (!preferred.isEmpty() && !ItemStack.isSameItem(s, preferred)) continue;
-            ItemStack extracted = handler.extractItem(v, 1, false);
+    private static ItemStack extractMatching(VaultStorage storage, Ingredient ing, ItemStack preferred) {
+        for (ItemStack candidate : ing.getItems()) {
+            if (candidate.isEmpty()) continue;
+            if (!preferred.isEmpty() && !ItemStack.isSameItem(candidate, preferred)) continue;
+            VaultStorage.StackKey key = VaultStorage.StackKey.of(candidate);
+            if (storage.getCount(key) <= 0) continue;
+            ItemStack extracted = storage.extract(key, 1, false);
             if (!extracted.isEmpty()) return extracted;
         }
-        return ItemStack.EMPTY;
-    }
 
-    private static ItemStack extractMatching(VaultStorage storage, Ingredient ing, ItemStack preferred) {
         for (VaultStorage.Entry entry : storage.getEntries()) {
             ItemStack display = entry.displayStack();
             if (!ing.test(display)) continue;
@@ -169,14 +162,6 @@ public class CPacketFillCraftingGrid {
             if (!extracted.isEmpty()) return extracted;
         }
         return ItemStack.EMPTY;
-    }
-
-    private static ItemStack tryInsertVault(ItemStackHandler handler, ItemStack stack) {
-        if (handler instanceof VaultStorage storage) return storage.insert(stack, false);
-        for (int v = 0; v < handler.getSlots() && !stack.isEmpty(); v++) {
-            stack = handler.insertItem(v, stack, false);
-        }
-        return stack;
     }
 
     private static ItemStack tryExtractPlayerInv(AbstractVaultMenu menu, ServerPlayer player, Ingredient ing,

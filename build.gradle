@@ -166,6 +166,7 @@ dependencies {
 
     // Crafting Tweaks
     modCompileOnly("curse.maven:crafting-tweaks-233071:6784525")
+    modCompileOnly("curse.maven:balm-531761:8969708")
 }
 
 // See com.example.examplemod.mixin.DummyMixin for information about mixins

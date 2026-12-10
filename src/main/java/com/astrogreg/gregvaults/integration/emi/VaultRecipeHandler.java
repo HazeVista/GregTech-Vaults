@@ -5,6 +5,7 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
+import com.astrogreg.gregvaults.client.ClientVaultInventory;
 import com.astrogreg.gregvaults.common.data.screen.AbstractVaultMenu;
 import dev.emi.emi.api.recipe.EmiPlayerInventory;
 import dev.emi.emi.api.recipe.EmiRecipe;
@@ -19,7 +20,13 @@ import java.util.List;
 
 @SuppressWarnings("all")
 public class VaultRecipeHandler<T extends AbstractContainerMenu>
-                               implements StandardRecipeHandler<T> {
+        implements StandardRecipeHandler<T> {
+
+    // EMI asks for the inventory a lot so the EmiStack
+    // list is only rebuilt when the vault data changed
+    private AbstractVaultMenu cachedMenu;
+    private int cachedVersion = -1;
+    private List<EmiStack> cachedVaultStacks = List.of();
 
     @Override
     public List<Slot> getInputSources(T menu) {
@@ -38,15 +45,34 @@ public class VaultRecipeHandler<T extends AbstractContainerMenu>
         T menu = screen.getMenu();
         List<EmiStack> stacks = new ArrayList<>();
         if (menu instanceof AbstractVaultMenu m) {
-            for (var entry : m.getCatalogPage()) {
-                stacks.add(EmiStack.of(entry.stack(), entry.count()));
+            ClientVaultInventory.ensureSubscribed(m);
+
+            if (ClientVaultInventory.isSynced(m)) {
+                stacks.addAll(vaultStacks(m));
+            } else {
+                for (var entry : m.getCatalogPage()) {
+                    stacks.add(EmiStack.of(entry.stack(), entry.count()));
+                }
             }
+
             for (int i = m.playerSlotsStart; i < m.craftingSlotsStart; i++) {
                 Slot slot = menu.slots.get(i);
                 if (slot.hasItem()) stacks.add(EmiStack.of(slot.getItem()));
             }
         }
         return new EmiPlayerInventory(stacks);
+    }
+
+    private List<EmiStack> vaultStacks(AbstractVaultMenu menu) {
+        int version = ClientVaultInventory.version();
+        if (cachedMenu != menu || cachedVersion != version) {
+            List<EmiStack> list = new ArrayList<>(ClientVaultInventory.counts().size());
+            ClientVaultInventory.counts().forEach((key, count) -> list.add(EmiStack.of(key.createStack(), count)));
+            cachedVaultStacks = list;
+            cachedMenu = menu;
+            cachedVersion = version;
+        }
+        return cachedVaultStacks;
     }
 
     @Override
