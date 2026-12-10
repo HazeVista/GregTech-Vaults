@@ -18,8 +18,8 @@ public record SPacketVaultCatalog(int containerId, int scrollRow, int totalEntri
                                   List<VaultCatalogEntry> entries) {
 
     /** Largest page: the visible rows, the partly visible row, and the prefetch rows above and below. */
-    private static final int MAX_ENTRIES =
-            (AbstractVaultMenu.MAX_ROWS + 1 + 2 * AbstractVaultMenu.PREFETCH_ROWS) * AbstractVaultMenu.COLS;
+    private static final int MAX_ENTRIES = (AbstractVaultMenu.MAX_ROWS + 1 + 2 * AbstractVaultMenu.PREFETCH_ROWS) *
+            AbstractVaultMenu.COLS;
     private static final int MAX_TOTAL_ENTRIES = 1_000_000;
 
     public SPacketVaultCatalog {
