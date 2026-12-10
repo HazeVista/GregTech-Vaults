@@ -55,7 +55,7 @@ public class VaultRecipeHandler<T extends AbstractContainerMenu>
                 }
             }
 
-            for (int i = m.playerSlotsStart; i < m.craftingSlotsStart; i++) {
+            for (int i = m.playerSlotsStart; i < m.craftingOutputStart; i++) {
                 Slot slot = menu.slots.get(i);
                 if (slot.hasItem()) stacks.add(EmiStack.of(slot.getItem()));
             }
