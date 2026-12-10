@@ -73,7 +73,9 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
     private VaultSortMode sortMode = VaultSortMode.NAME;
     private boolean sortReversed;
 
-    private final Map<VaultStorage.StackKey, String> nameCache = new HashMap<>();
+    private final Map<VaultStorage.StackKey, KeyInfo> keyInfoCache = new HashMap<>();
+    private int catalogKeysVersion = -1; // -1 forces a full rebuild
+    private final VaultStorage.StackKey[] refillKeys = new VaultStorage.StackKey[9];
     private CraftingRecipe cachedRecipe;
 
     private static final int EMI_SYNC_INTERVAL_TICKS = 5;
@@ -192,6 +194,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         this.scrollRow = 0;
         this.catalogEntries = List.of();
         this.catalogKeys = List.of();
+        this.catalogKeysVersion = -1;
         this.catalogDirty = true;
         sendCatalogPage(player);
     }
@@ -204,6 +207,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         this.scrollRow = 0;
         this.catalogEntries = List.of();
         this.catalogKeys = List.of();
+        this.catalogKeysVersion = -1;
         this.catalogDirty = true;
         sendCatalogPage(player);
     }
@@ -227,6 +231,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         if (frozen == catalogFrozen) return;
         catalogFrozen = frozen;
         if (!frozen) {
+            catalogKeysVersion = -1; // drop the 0 rows and re-sort
             catalogDirty = true;
             sendCatalogPage(player);
         }
@@ -247,34 +252,70 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
                 new SPacketVaultCatalog(containerId, scrollRow, entries.size(), page));
     }
 
-    private record CatalogRow(VaultStorage.StackKey key, VaultCatalogEntry entry, String name) {}
+    private static final class KeyInfo {
+
+        private final ItemStack stack;
+        private final String name;
+        private final String lowerName;
+        private final String itemId;
+        private String tagText;
+
+        private KeyInfo(VaultStorage.StackKey key) {
+            this.stack = key.createStack();
+            this.name = stack.getHoverName().getString();
+            this.lowerName = name.toLowerCase(Locale.ROOT);
+            this.itemId = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+        }
+
+        private String tagText() {
+            if (tagText == null) tagText = Objects.toString(stack.getTag(), "");
+            return tagText;
+        }
+    }
+
+    private record CatalogRow(VaultStorage.StackKey key, VaultCatalogEntry entry, @Nullable KeyInfo info) {}
 
     private List<VaultCatalogEntry> getCatalogEntries(VaultStorage storage) {
         if (!catalogDirty) return catalogEntries;
 
+        if (catalogKeysVersion == storage.getKeysVersion() &&
+                (catalogFrozen || sortMode != VaultSortMode.COUNT)) {
+            updateCatalogCounts(storage);
+        } else {
+            rebuildCatalog(storage);
+        }
+        catalogDirty = false;
+        return catalogEntries;
+    }
+
+    private void updateCatalogCounts(VaultStorage storage) {
+        List<VaultCatalogEntry> updated = null;
+        for (int i = 0; i < catalogEntries.size(); i++) {
+            VaultCatalogEntry entry = catalogEntries.get(i);
+            long count = storage.getCount(catalogKeys.get(i));
+            if (count == entry.count()) continue;
+            if (updated == null) updated = new ArrayList<>(catalogEntries);
+            updated.set(i, new VaultCatalogEntry(entry.stack(), count));
+        }
+        if (updated != null) catalogEntries = List.copyOf(updated);
+    }
+
+    private void rebuildCatalog(VaultStorage storage) {
         Map<VaultStorage.StackKey, CatalogRow> current = new HashMap<>();
         String normalizedQuery = searchQuery.toLowerCase(Locale.ROOT);
-        List<VaultStorage.Entry> storageEntries = storage.getEntries();
-        for (VaultStorage.Entry entry : storageEntries) {
-            ItemStack stack = entry.displayStack();
-            String name = nameCache.get(entry.key());
-            if (name == null) {
-                name = stack.getHoverName().getString();
-                nameCache.put(entry.key(), name);
-            }
-            if (!normalizedQuery.isEmpty() && !name.toLowerCase(Locale.ROOT).contains(normalizedQuery)) {
-                continue;
-            }
-            current.put(entry.key(), new CatalogRow(entry.key(), new VaultCatalogEntry(stack, entry.count()), name));
-        }
-        if (nameCache.size() > storageEntries.size() * 2 + 1024) {
-            nameCache.keySet().removeIf(key -> storage.getCount(key) <= 0);
+        storage.forEachCount((key, count) -> {
+            KeyInfo info = keyInfoCache.computeIfAbsent(key, KeyInfo::new);
+            if (!normalizedQuery.isEmpty() && !info.lowerName.contains(normalizedQuery)) return;
+            current.put(key, new CatalogRow(key, new VaultCatalogEntry(info.stack, count), info));
+        });
+        if (keyInfoCache.size() > storage.getEntryCount() * 2 + 1024) {
+            keyInfoCache.keySet().removeIf(key -> storage.getCount(key) <= 0);
         }
 
         Comparator<CatalogRow> byName = Comparator
-                .comparing((CatalogRow row) -> row.name(), String.CASE_INSENSITIVE_ORDER)
-                .thenComparing(row -> BuiltInRegistries.ITEM.getKey(row.entry().stack().getItem()).toString())
-                .thenComparing(row -> Objects.toString(row.entry().stack().getTag(), ""));
+                .comparing((CatalogRow row) -> row.info().name, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(row -> row.info().itemId)
+                .thenComparing(row -> row.info().tagText());
         Comparator<CatalogRow> comparator = sortMode == VaultSortMode.COUNT ?
                 Comparator.comparingLong((CatalogRow row) -> row.entry().count()).thenComparing(byName) : byName;
         if (sortReversed) comparator = comparator.reversed();
@@ -290,7 +331,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
                 VaultStorage.StackKey oldKey = catalogKeys.get(i);
                 CatalogRow now = current.remove(oldKey);
                 rows.add(now != null ? now :
-                        new CatalogRow(oldKey, new VaultCatalogEntry(catalogEntries.get(i).stack(), 0), ""));
+                        new CatalogRow(oldKey, new VaultCatalogEntry(catalogEntries.get(i).stack(), 0), null));
             }
             for (CatalogRow added : sorted) {
                 if (current.containsKey(added.key())) rows.add(added);
@@ -307,8 +348,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         }
         catalogEntries = List.copyOf(entries);
         catalogKeys = List.copyOf(keys);
-        catalogDirty = false;
-        return catalogEntries;
+        catalogKeysVersion = storage.getKeysVersion();
     }
 
     public void handleCatalogClick(ServerPlayer player, int entryIndex, Item expected, int button,
@@ -520,7 +560,10 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
             if (needed == null || needed.isEmpty() || !craftingGrid.getItem(slot).isEmpty()) continue;
 
             if (vaultHandler instanceof VaultStorage storage) {
-                ItemStack extracted = storage.extract(VaultStorage.StackKey.of(needed), 1, false);
+                // Reuse the key between crafts so the shift-click loop copies no NBT for lookups.
+                VaultStorage.StackKey key = refillKeys[slot];
+                if (key == null || !key.matches(needed)) refillKeys[slot] = key = VaultStorage.StackKey.of(needed);
+                ItemStack extracted = storage.extract(key, 1, false);
                 if (!extracted.isEmpty()) craftingGrid.setItem(slot, extracted);
                 continue;
             }
@@ -535,7 +578,6 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
                 }
             }
         }
-        updateCraftingResult();
     }
 
     private void applyCraftingToolDamageToGrid(Player player) {
