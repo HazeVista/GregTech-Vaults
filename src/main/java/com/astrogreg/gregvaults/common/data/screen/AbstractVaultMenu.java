@@ -37,6 +37,8 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
     public static final int MAX_ROWS = 6;
     public static final int SLOTS_X = 8;
     public static final int SLOTS_Y = 18;
+    /** Rows sent above and below the view so scrolling shows items without waiting for the server. */
+    public static final int PREFETCH_ROWS = 3;
 
     public final IItemHandler vaultHandler;
     public final int totalSlots;
@@ -198,6 +200,21 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         return visibleRows * COLS;
     }
 
+    /** First catalog row of a page whose view starts at {@code scrollRow}. Same on client and server. */
+    public static int pageStartRow(int scrollRow) {
+        return Math.max(0, scrollRow - PREFETCH_ROWS);
+    }
+
+    /** First catalog row held in {@link #getCatalogPage()}. */
+    public int getPageStartRow() {
+        return pageStartRow(scrollRow);
+    }
+
+    /** Last catalog row (exclusive) a page may hold: the view, the partly visible row, and the prefetch below. */
+    public int getPageEndRow() {
+        return scrollRow + visibleRows + 1 + PREFETCH_ROWS;
+    }
+
     public int getTotalCatalogRows() {
         return (int) Math.ceil(catalogTotal / (double) COLS);
     }
@@ -276,8 +293,8 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         int totalRows = (int) Math.ceil(entries.size() / (double) COLS);
         int maxScroll = Math.max(0, totalRows - visibleRows);
         scrollRow = Math.min(scrollRow, maxScroll);
-        int from = Math.min(scrollRow * COLS, entries.size());
-        int to = Math.min(from + getPageSize(), entries.size());
+        int from = Math.min(getPageStartRow() * COLS, entries.size());
+        int to = Math.min(getPageEndRow() * COLS, entries.size());
         List<VaultCatalogEntry> page = entries.subList(from, to);
 
         if (!force && isAlreadySent(scrollRow, entries.size(), page)) return;

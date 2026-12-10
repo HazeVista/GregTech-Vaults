@@ -12,7 +12,7 @@ import java.util.Optional;
 @SuppressWarnings("all")
 public class VaultNetwork {
 
-    private static final String PROTOCOL = "6";
+    private static final String PROTOCOL = "8";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(GregTechVaults.MOD_ID, "main"),
             () -> PROTOCOL,

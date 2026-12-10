@@ -87,12 +87,14 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     private static final int SCROLL_ECHO_TIMEOUT_TICKS = 20;
     private int awaitingScroll = -1; // -1 when not waiting
     private int awaitingTicks;
+    /** Last row sent or synced; pixel moves inside the same row send nothing. */
+    private int lastRequestedRow;
 
     protected AbstractVaultScreen(T menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
         this.visibleRows = menu.visibleRows;
-        this.scrollbar = new VaultScrollbar(visibleRows, this::maxScroll,
-                this::queueScroll);
+        this.scrollbar = new VaultScrollbar(visibleRows * TEX_ROW_H, TEX_ROW_H, this::maxScroll,
+                this::onScrollbarMoved);
         this.imageWidth = TEX_W;
         this.imageHeight = menu.hotbarY + AbstractVaultMenu.SLOT_SIZE + 4;
     }
@@ -149,22 +151,22 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         List<IconButton> buttons = new ArrayList<>();
         buttons.add(new IconButton(BTN_X_OFFSET, 3,
                 Component.literal("Sort: Name"), () -> {
-                    nameSortReversed = !nameSortReversed;
-                    currentSortMode = VaultSortMode.NAME;
-                    currentSortReversed = nameSortReversed;
-                    resetScrollbar();
-                    VaultNetwork.CHANNEL.sendToServer(
-                            CPacketVaultAction.sort(VaultSortMode.NAME, nameSortReversed));
-                }));
+            nameSortReversed = !nameSortReversed;
+            currentSortMode = VaultSortMode.NAME;
+            currentSortReversed = nameSortReversed;
+            resetScrollbar();
+            VaultNetwork.CHANNEL.sendToServer(
+                    CPacketVaultAction.sort(VaultSortMode.NAME, nameSortReversed));
+        }));
         buttons.add(new IconButton(BTN_X_OFFSET, 3 + BTN_SIZE + BTN_GAP,
                 Component.literal("Sort: Amount"), () -> {
-                    amountSortReversed = !amountSortReversed;
-                    currentSortMode = VaultSortMode.COUNT;
-                    currentSortReversed = amountSortReversed;
-                    resetScrollbar();
-                    VaultNetwork.CHANNEL.sendToServer(
-                            CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
-                }));
+            amountSortReversed = !amountSortReversed;
+            currentSortMode = VaultSortMode.COUNT;
+            currentSortReversed = amountSortReversed;
+            resetScrollbar();
+            VaultNetwork.CHANNEL.sendToServer(
+                    CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
+        }));
         return buttons;
     }
 
@@ -172,8 +174,13 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
 
     protected void renderExtras(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {}
 
+    /** Maximum scroll offset in pixels. */
     protected int maxScroll() {
-        return Math.max(0, menu.getTotalCatalogRows() - visibleRows);
+        return Math.max(0, menu.getTotalCatalogRows() - visibleRows) * TEX_ROW_H;
+    }
+
+    private int scrollPx() {
+        return scrollbar.getScrollOffset();
     }
 
     public void syncScrollFromServer(int scrollRow) {
@@ -182,7 +189,10 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
             if (scrollRow != awaitingScroll) return; // reply to an older scroll
             awaitingScroll = -1;
         }
-        setScrollbarQuietly(scrollRow);
+        // Keep the pixel position while it is in that row or gliding toward it; otherwise follow the server.
+        if (scrollPx() / TEX_ROW_H != scrollRow && scrollbar.getTargetOffset() / TEX_ROW_H != scrollRow) {
+            setScrollbarQuietly(scrollRow * TEX_ROW_H);
+        }
     }
 
     private void resetScrollbar() {
@@ -196,19 +206,23 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         awaitingTicks = SCROLL_ECHO_TIMEOUT_TICKS;
     }
 
-    /** Moves the scrollbar without sending a scroll packet. */
-    private void setScrollbarQuietly(int row) {
+    /** Moves the scrollbar to a pixel offset without sending a scroll packet. */
+    private void setScrollbarQuietly(int px) {
         suppressScrollQueue = true;
         try {
-            scrollbar.setScrollOffset(row);
+            scrollbar.setScrollOffset(px);
+            lastRequestedRow = scrollPx() / TEX_ROW_H;
         } finally {
             suppressScrollQueue = false;
         }
     }
 
-    /** Scrollbar callback. Always keeps the latest row; sends at most one packet per 2 ticks. */
-    private void queueScroll(int row) {
+    /** Scrollbar callback, in pixels. Sends only when the top row changes, at most one packet per 2 ticks. */
+    private void onScrollbarMoved(int px) {
         if (suppressScrollQueue) return;
+        int row = px / TEX_ROW_H;
+        if (row == lastRequestedRow) return;
+        lastRequestedRow = row;
         pendingScroll = row;
         if (scrollCooldown <= 0) flushScroll();
     }
@@ -247,6 +261,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        scrollbar.animate();
         renderBackground(graphics);
         super.render(graphics, mouseX, mouseY, partialTick);
         renderCatalog(graphics, mouseX, mouseY);
@@ -263,19 +278,52 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         renderCatalogTooltip(graphics, mouseX, mouseY);
     }
 
+    /**
+     * Draws the catalog shifted by the pixel scroll, clipped to the grid. Slot frames are drawn in the
+     * same scrolled layer so items stay inside them. The page holds one extra row for the partly
+     * visible row at the bottom.
+     */
     private void renderCatalog(GuiGraphics graphics, int mouseX, int mouseY) {
-        List<VaultCatalogEntry> entries = menu.getCatalogPage();
-        int hovered = catalogIndexAt(mouseX, mouseY);
-        for (int index = 0; index < entries.size(); index++) {
-            int x = leftPos + AbstractVaultMenu.SLOTS_X + index % AbstractVaultMenu.COLS * TEX_ROW_H;
-            int y = topPos + AbstractVaultMenu.SLOTS_Y + index / AbstractVaultMenu.COLS * TEX_ROW_H;
-            if (index == hovered) graphics.fill(x, y, x + 16, y + 16, 0x80FFFFFF);
+        int clipLeft = leftPos + AbstractVaultMenu.SLOTS_X - 1;
+        int clipTop = topPos + AbstractVaultMenu.SLOTS_Y - 1;
+        int clipRight = clipLeft + AbstractVaultMenu.COLS * TEX_ROW_H;
+        int clipBottom = clipTop + visibleRows * TEX_ROW_H;
 
-            VaultCatalogEntry entry = entries.get(index);
-            graphics.renderItem(entry.stack(), x, y);
-            graphics.renderItemDecorations(font, entry.stack(), x, y, null);
-            if (entry.count() != 1) renderCount(graphics, x, y, entry.count());
+        graphics.enableScissor(clipLeft, clipTop, clipRight, clipBottom);
+        try {
+            int rowOffset = scrollPx() % TEX_ROW_H;
+            for (int row = 0; row <= visibleRows; row++) {
+                graphics.blit(TEXTURE, clipLeft, clipTop + row * TEX_ROW_H - rowOffset,
+                        7, 17, AbstractVaultMenu.COLS * TEX_ROW_H, TEX_ROW_H);
+            }
+
+            List<VaultCatalogEntry> entries = menu.getCatalogPage();
+            int hovered = catalogIndexAt(mouseX, mouseY);
+            for (int index = 0; index < entries.size(); index++) {
+                int x = cellX(index);
+                int y = cellY(index);
+                if (y >= clipBottom || y + 16 <= clipTop) continue;
+                if (index == hovered) graphics.fill(x, y, x + 16, y + 16, 0x80FFFFFF);
+
+                VaultCatalogEntry entry = entries.get(index);
+                graphics.renderItem(entry.stack(), x, y);
+                graphics.renderItemDecorations(font, entry.stack(), x, y, null);
+                if (entry.count() != 1) renderCount(graphics, x, y, entry.count());
+            }
+        } finally {
+            graphics.disableScissor();
         }
+    }
+
+    /** Screen x of a page cell. */
+    private int cellX(int index) {
+        return leftPos + AbstractVaultMenu.SLOTS_X + index % AbstractVaultMenu.COLS * TEX_ROW_H;
+    }
+
+    /** Screen y of a page cell: the page starts at its first prefetched row, the view at the pixel offset. */
+    private int cellY(int index) {
+        int catalogRow = menu.getPageStartRow() + index / AbstractVaultMenu.COLS;
+        return topPos + AbstractVaultMenu.SLOTS_Y + catalogRow * TEX_ROW_H - scrollPx();
     }
 
     private void renderCount(GuiGraphics graphics, int x, int y, long count) {
@@ -389,7 +437,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
                 List<VaultCatalogEntry> page = menu.getCatalogPage();
                 boolean hasEntry = catalogIndex < page.size();
                 if (hasEntry || !menu.getCarried().isEmpty()) {
-                    int entryIndex = menu.getScrollRow() * AbstractVaultMenu.COLS + catalogIndex;
+                    int entryIndex = menu.getPageStartRow() * AbstractVaultMenu.COLS + catalogIndex;
                     Item expected = hasEntry ? page.get(catalogIndex).stack().getItem() : Items.AIR;
                     VaultNetwork.CHANNEL.sendToServer(
                             new CPacketVaultCatalogClick(entryIndex, expected, button, hasShiftDown()));
@@ -430,7 +478,10 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
                 relativeX >= AbstractVaultMenu.COLS * TEX_ROW_H || relativeY >= visibleRows * TEX_ROW_H) {
             return -1;
         }
-        return relativeY / TEX_ROW_H * AbstractVaultMenu.COLS + relativeX / TEX_ROW_H;
+        int catalogRow = (relativeY + scrollPx()) / TEX_ROW_H;
+        if (catalogRow < menu.getPageStartRow() || catalogRow >= menu.getPageEndRow()) return -1; // not loaded yet
+        int pageRow = catalogRow - menu.getPageStartRow();
+        return pageRow * AbstractVaultMenu.COLS + relativeX / TEX_ROW_H;
     }
 
     // ---- Recipe viewer hooks ----
@@ -445,9 +496,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     public Rect2i getCatalogCellArea(double mouseX, double mouseY) {
         int index = catalogIndexAt(mouseX, mouseY);
         if (index < 0) return null;
-        int x = leftPos + AbstractVaultMenu.SLOTS_X + index % AbstractVaultMenu.COLS * TEX_ROW_H;
-        int y = topPos + AbstractVaultMenu.SLOTS_Y + index / AbstractVaultMenu.COLS * TEX_ROW_H;
-        return new Rect2i(x, y, 16, 16);
+        return new Rect2i(cellX(index), cellY(index), 16, 16);
     }
 
     public boolean isSearchFocused() {
