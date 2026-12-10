@@ -84,6 +84,14 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
 
     private final Map<VaultStorage.StackKey, KeyInfo> keyInfoCache = new HashMap<>();
     private int catalogKeysVersion = -1; // -1 forces a full rebuild
+    /** Catalog row of each key, for updating only the counts that changed. */
+    private Map<VaultStorage.StackKey, Integer> catalogIndex = Map.of();
+    private long catalogSeq;
+
+    /** Amount sort re-sorts at most this often while counts change; counts still update every send. */
+    private static final int COUNT_RESORT_INTERVAL_TICKS = 20;
+    private boolean countResortPending;
+    private long nextCountResortTick;
     private final VaultStorage.StackKey[] refillKeys = new VaultStorage.StackKey[9];
     private CraftingRecipe cachedRecipe;
 
@@ -95,6 +103,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
     private ServerPlayer emiPlayer;
     private final Map<VaultStorage.StackKey, Long> emiSent = new HashMap<>();
     private int emiLastMod = -1;
+    private long emiSeq;
     private long emiNextTick;
 
     private boolean suppressCraftingResultUpdates;
@@ -316,26 +325,50 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
     private List<VaultCatalogEntry> getCatalogEntries(VaultStorage storage) {
         if (!catalogDirty) return catalogEntries;
 
-        if (catalogKeysVersion == storage.getKeysVersion() &&
-                (catalogFrozen || sortMode != VaultSortMode.COUNT)) {
+        boolean liveCountSort = sortMode == VaultSortMode.COUNT && !catalogFrozen;
+        long now = playerInventory.player.level().getGameTime();
+        if (catalogKeysVersion == storage.getKeysVersion() && (!liveCountSort || now < nextCountResortTick)) {
             updateCatalogCounts(storage);
+            countResortPending = liveCountSort; // the order may be stale until the next re-sort
         } else {
             rebuildCatalog(storage);
+            countResortPending = false;
+            nextCountResortTick = now + COUNT_RESORT_INTERVAL_TICKS;
         }
         catalogDirty = false;
         return catalogEntries;
     }
 
+    /** Updates only the rows whose key changed since the last update; falls back to all rows if needed. */
     private void updateCatalogCounts(VaultStorage storage) {
+        long seq = storage.getChangeSeq();
+        if (seq == catalogSeq) return;
+
+        List<VaultStorage.StackKey> changed = new ArrayList<>();
+        boolean incremental = storage.forEachChangeSince(catalogSeq, (key, count) -> changed.add(key));
+        catalogSeq = seq;
+
         List<VaultCatalogEntry> updated = null;
-        for (int i = 0; i < catalogEntries.size(); i++) {
-            VaultCatalogEntry entry = catalogEntries.get(i);
-            long count = storage.getCount(catalogKeys.get(i));
-            if (count == entry.count()) continue;
-            if (updated == null) updated = new ArrayList<>(catalogEntries);
-            updated.set(i, new VaultCatalogEntry(entry.stack(), count));
+        if (incremental) {
+            for (VaultStorage.StackKey key : changed) {
+                Integer row = catalogIndex.get(key);
+                if (row != null) updated = updateRow(updated, row, storage.getCount(key));
+            }
+        } else {
+            for (int row = 0; row < catalogEntries.size(); row++) {
+                updated = updateRow(updated, row, storage.getCount(catalogKeys.get(row)));
+            }
         }
-        if (updated != null) catalogEntries = List.copyOf(updated);
+        if (updated != null) catalogEntries = Collections.unmodifiableList(updated);
+    }
+
+    private @Nullable List<VaultCatalogEntry> updateRow(@Nullable List<VaultCatalogEntry> updated, int row,
+                                                        long count) {
+        VaultCatalogEntry entry = catalogEntries.get(row);
+        if (count == entry.count()) return updated;
+        if (updated == null) updated = new ArrayList<>(catalogEntries);
+        updated.set(row, new VaultCatalogEntry(entry.stack(), count));
+        return updated;
     }
 
     private void rebuildCatalog(VaultStorage storage) {
@@ -380,13 +413,17 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
 
         List<VaultCatalogEntry> entries = new ArrayList<>(rows.size());
         List<VaultStorage.StackKey> keys = new ArrayList<>(rows.size());
+        Map<VaultStorage.StackKey, Integer> index = new HashMap<>(rows.size() * 2);
         for (CatalogRow row : rows) {
+            index.put(row.key(), keys.size());
             entries.add(row.entry());
             keys.add(row.key());
         }
         catalogEntries = List.copyOf(entries);
         catalogKeys = List.copyOf(keys);
+        catalogIndex = index;
         catalogKeysVersion = storage.getKeysVersion();
+        catalogSeq = storage.getChangeSeq();
     }
 
     public void handleCatalogClick(ServerPlayer player, int entryIndex, Item expected, int button,
@@ -492,9 +529,13 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
     @Override
     public void broadcastChanges() {
         super.broadcastChanges();
-        if (catalogSendPending && playerInventory.player instanceof ServerPlayer viewer &&
-                viewer.level().getGameTime() >= catalogNextSendTick) {
-            transmitCatalogPage(viewer, false);
+        if (playerInventory.player instanceof ServerPlayer viewer) {
+            long now = viewer.level().getGameTime();
+            if (countResortPending && now >= nextCountResortTick) {
+                catalogDirty = true;
+                catalogSendPending = true;
+            }
+            if (catalogSendPending && now >= catalogNextSendTick) transmitCatalogPage(viewer, false);
         }
         if (emiPlayer != null && vaultHandler instanceof VaultStorage storage &&
                 storage.getModCount() != emiLastMod) {
@@ -512,15 +553,25 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         if (reset) emiEpoch = EMI_EPOCHS.incrementAndGet();
 
         List<SPacketVaultInventory.Entry> changes = new ArrayList<>();
-        storage.forEachCount((key, count) -> {
+        // Normally only the keys changed since the last sync are checked; a reset or a lost history rescans.
+        boolean incremental = !reset && storage.forEachChangeSince(emiSeq, (key, count) -> {
             Long sent = emiSent.get(key);
-            if (sent == null || sent.longValue() != count.longValue()) {
+            if ((sent == null ? 0L : sent.longValue()) != count.longValue()) {
                 changes.add(new SPacketVaultInventory.Entry(key, count));
             }
         });
-        for (VaultStorage.StackKey key : emiSent.keySet()) {
-            if (storage.getCount(key) <= 0) changes.add(new SPacketVaultInventory.Entry(key, 0));
+        if (!incremental) {
+            storage.forEachCount((key, count) -> {
+                Long sent = emiSent.get(key);
+                if (sent == null || sent.longValue() != count.longValue()) {
+                    changes.add(new SPacketVaultInventory.Entry(key, count));
+                }
+            });
+            for (VaultStorage.StackKey key : emiSent.keySet()) {
+                if (storage.getCount(key) <= 0) changes.add(new SPacketVaultInventory.Entry(key, 0));
+            }
         }
+        emiSeq = storage.getChangeSeq();
         for (SPacketVaultInventory.Entry change : changes) {
             if (change.count() <= 0) emiSent.remove(change.key());
             else emiSent.put(change.key(), change.count());

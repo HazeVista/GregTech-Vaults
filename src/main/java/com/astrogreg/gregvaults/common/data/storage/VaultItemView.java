@@ -4,17 +4,24 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.items.IItemHandler;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * One slot per stored key, with stable slot positions. Updated from the storage's change list,
+ * so a vault change only rebuilds the stacks of the keys that changed.
+ */
 public final class VaultItemView implements IItemHandler {
 
     private final VaultStorage storage;
     private final List<VaultStorage.StackKey> slotKeys = new ArrayList<>();
+    private final List<ItemStack> cache = new ArrayList<>();
     private final Map<VaultStorage.StackKey, Integer> slotOf = new HashMap<>();
-    private ItemStack[] cache = new ItemStack[0];
+    private final BitSet freeSlots = new BitSet();
     private int seenModCount = -1;
+    private long seenSeq = -1; // -1 forces a full sync
 
     public VaultItemView(VaultStorage storage) {
         this.storage = storage;
@@ -25,41 +32,56 @@ public final class VaultItemView implements IItemHandler {
     }
 
     private void sync() {
-        int version = storage.getModCount();
-        if (version == seenModCount) return;
-        seenModCount = version;
+        int modCount = storage.getModCount();
+        if (modCount == seenModCount) return;
+        seenModCount = modCount;
 
+        if (seenSeq < 0 || !storage.forEachChangeSince(seenSeq, this::applyChange)) fullSync();
+        seenSeq = storage.getChangeSeq();
+    }
+
+    private void fullSync() {
         Map<VaultStorage.StackKey, Long> live = new HashMap<>();
-        for (VaultStorage.Entry entry : storage.getEntries()) live.put(entry.key(), entry.count());
+        storage.forEachCount(live::put);
 
         for (int i = 0; i < slotKeys.size(); i++) {
             VaultStorage.StackKey key = slotKeys.get(i);
-            if (key != null && !live.containsKey(key)) {
-                slotKeys.set(i, null);
-                slotOf.remove(key);
-            }
+            if (key != null && !live.containsKey(key)) freeSlot(i, key);
+        }
+        live.forEach(this::applyChange);
+    }
+
+    private void applyChange(VaultStorage.StackKey key, long count) {
+        Integer slot = slotOf.get(key);
+        if (count <= 0) {
+            if (slot != null) freeSlot(slot, key);
+            return;
         }
 
-        int free = 0;
-        for (VaultStorage.StackKey key : live.keySet()) {
-            if (slotOf.containsKey(key)) continue;
-            while (free < slotKeys.size() && slotKeys.get(free) != null) free++;
-            if (free == slotKeys.size()) slotKeys.add(key);
-            else slotKeys.set(free, key);
+        if (slot == null) {
+            int free = freeSlots.nextSetBit(0);
+            if (free < 0) {
+                free = slotKeys.size();
+                slotKeys.add(key);
+                cache.add(ItemStack.EMPTY);
+            } else {
+                freeSlots.clear(free);
+                slotKeys.set(free, key);
+            }
             slotOf.put(key, free);
+            slot = free;
         }
 
-        cache = new ItemStack[slotKeys.size()];
-        for (int i = 0; i < cache.length; i++) {
-            VaultStorage.StackKey key = slotKeys.get(i);
-            if (key == null) {
-                cache[i] = ItemStack.EMPTY;
-                continue;
-            }
-            ItemStack stack = key.createStack();
-            stack.setCount((int) Math.min(live.get(key), Integer.MAX_VALUE));
-            cache[i] = stack;
-        }
+        ItemStack stack = key.createStack();
+        stack.setCount((int) Math.min(count, Integer.MAX_VALUE));
+        cache.set(slot, stack);
+    }
+
+    private void freeSlot(int slot, VaultStorage.StackKey key) {
+        slotOf.remove(key);
+        slotKeys.set(slot, null);
+        cache.set(slot, ItemStack.EMPTY);
+        freeSlots.set(slot);
     }
 
     @Override
@@ -71,7 +93,7 @@ public final class VaultItemView implements IItemHandler {
     @Override
     public ItemStack getStackInSlot(int slot) {
         sync();
-        return slot >= 0 && slot < cache.length ? cache[slot] : ItemStack.EMPTY;
+        return slot >= 0 && slot < cache.size() ? cache.get(slot) : ItemStack.EMPTY;
     }
 
     @Override

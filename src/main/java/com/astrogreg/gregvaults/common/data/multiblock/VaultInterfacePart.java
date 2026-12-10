@@ -121,13 +121,13 @@ public class VaultInterfacePart extends MultiblockPartMachine {
         }
 
         /**
-         * The vault is a catalog-style storage, so insertion ignores the slot index and
-         * goes through the vault's own insert (same call the GUI uses).
+         * The vault is a catalog style storage so insertion ignores the
+         * slot index and goes through the vault's own insert
          */
         @Override
         public @NotNull ItemStack insertItem(int slot, @NotNull ItemStack stack, boolean simulate) {
             if (delegate == null || stack.isEmpty()) return stack;
-            return delegate.insert(stack.copy(), simulate);
+            return delegate.insert(stack, simulate); // insert never modifies its argument
         }
 
         @Override

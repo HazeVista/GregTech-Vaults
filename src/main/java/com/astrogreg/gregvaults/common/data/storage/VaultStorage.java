@@ -14,22 +14,44 @@ import java.util.function.IntConsumer;
 
 public final class VaultStorage implements IItemHandlerModifiable {
 
-    /** One stored key with its count and its position in {@link #order}. */
+    /** Removed keys kept for change tracking. Past this, the oldest are dropped and slow readers rescan. */
+    private static final int MAX_TOMBSTONES = 1024;
+
+    /**
+     * One stored key with its count and its position in {@link #order}. A removed node becomes a
+     * tombstone (index -1) so change readers can still see the removal.
+     */
     private static final class Node {
 
         private final StackKey key;
         private long count;
         private int index;
 
-        private Node(StackKey key, int index) {
+        // Change list, oldest first. Every node that ever changed is linked exactly once.
+        private @Nullable Node prevChanged;
+        private @Nullable Node nextChanged;
+        private boolean linked;
+        private long changeSeq;
+
+        /** Cached getStackInSlot result. Rebuilt when its count no longer matches. */
+        private @Nullable ItemStack view;
+
+        private Node(StackKey key) {
             this.key = key;
-            this.index = index;
         }
     }
 
     private final Map<StackKey, Node> nodes = new HashMap<>();
+    private final Map<StackKey, Node> tombstones = new HashMap<>();
+    private final Map<Item, List<Node>> byItem = new HashMap<>();
     private final List<Node> order = new ArrayList<>();
     private final IntConsumer changeListener;
+
+    private @Nullable Node changedHead;
+    private @Nullable Node changedTail;
+    private long changeSeq;
+    /** A reader whose cursor is below this missed a dropped tombstone and must rescan. */
+    private long trimmedSeq;
 
     private int capacity;
     private long usedSlots;
@@ -83,6 +105,43 @@ public final class VaultStorage implements IItemHandlerModifiable {
         return keysVersion;
     }
 
+    /** Sequence number of the latest count change. Use as the cursor for {@link #forEachChangeSince}. */
+    public long getChangeSeq() {
+        return changeSeq;
+    }
+
+    /**
+     * Reports every key whose count changed after {@code since}, newest first, each key once, with its
+     * current count (0 means removed). Cost scales with the number of changed keys, not the vault size.
+     * Returns false, and reports nothing, when the history no longer reaches back that far; the caller
+     * must then rescan with {@link #forEachCount}. Do not modify this storage from the consumer.
+     */
+    public boolean forEachChangeSince(long since, BiConsumer<StackKey, Long> consumer) {
+        if (since < trimmedSeq) return false;
+        for (Node node = changedTail; node != null && node.changeSeq > since; node = node.prevChanged) {
+            consumer.accept(node.key, node.count);
+        }
+        return true;
+    }
+
+    /** Stored keys of this item (all NBT variants). Returns a new list, safe to extract while iterating. */
+    public List<StackKey> getVariants(Item item) {
+        List<Node> list = byItem.get(item);
+        if (list == null || list.isEmpty()) return List.of();
+        List<StackKey> keys = new ArrayList<>(list.size());
+        for (Node node : list) keys.add(node.key);
+        return keys;
+    }
+
+    /**
+     * Shared, read-only stack for a stored key (count capped at the max stack size), or EMPTY.
+     * Never modify it: it is reused between calls.
+     */
+    public ItemStack peekStack(StackKey key) {
+        Node node = nodes.get(key);
+        return node == null ? ItemStack.EMPTY : viewOf(node);
+    }
+
     public int getEntryCount() {
         return nodes.size();
     }
@@ -105,18 +164,24 @@ public final class VaultStorage implements IItemHandlerModifiable {
     public ItemStack insert(ItemStack stack, boolean simulate) {
         if (stack.isEmpty()) return ItemStack.EMPTY;
 
-        // The probe borrows the stack's tag, so topping up an existing entry copies no NBT.
-        Node node = nodes.get(StackKey.probe(stack));
-        StackKey key = node != null ? node.key : StackKey.of(stack);
+        // The probe borrows the stack's tag, so lookups and simulated inserts copy no NBT.
+        StackKey probe = StackKey.probe(stack);
+        Node node = nodes.get(probe);
         long current = node != null ? node.count : 0L;
-        int max = key.maxStackSize();
+        int max = node != null ? node.key.maxStackSize() : Math.max(1, stack.getMaxStackSize());
 
         long partialSpace = ceilDiv(current, max) * max - current;
         long canAccept = partialSpace + getFreeSlots() * max;
         int accepted = (int) Math.min(stack.getCount(), canAccept);
         if (accepted <= 0) return stack;
 
-        if (!simulate) setCount(node != null ? node : add(key), current + accepted, true);
+        if (!simulate) {
+            if (node == null) {
+                Node dead = tombstones.get(probe);
+                node = add(dead != null ? dead.key : StackKey.of(stack));
+            }
+            setCount(node, current + accepted, true);
+        }
         return accepted == stack.getCount() ? ItemStack.EMPTY : stack.copyWithCount(stack.getCount() - accepted);
     }
 
@@ -141,19 +206,28 @@ public final class VaultStorage implements IItemHandlerModifiable {
     }
 
     public void clear() {
-        if (nodes.isEmpty()) return;
+        if (nodes.isEmpty() && tombstones.isEmpty()) return;
         nodes.clear();
+        tombstones.clear();
+        byItem.clear();
         order.clear();
+        changedHead = null;
+        changedTail = null;
+        trimmedSeq = ++changeSeq; // history is gone: every reader rescans
         usedSlots = 0;
         modCount++;
         keysVersion++;
         changeListener.accept(-1);
     }
 
+    /** Adds a key, reviving its tombstone if there is one, so a key keeps one node and one change entry. */
     private Node add(StackKey key) {
-        Node node = new Node(key, order.size());
+        Node node = tombstones.remove(key);
+        if (node == null) node = new Node(key);
+        node.index = order.size();
         order.add(node);
-        nodes.put(key, node);
+        nodes.put(node.key, node);
+        byItem.computeIfAbsent(node.key.item(), item -> new ArrayList<>(1)).add(node);
         keysVersion++;
         return node;
     }
@@ -164,11 +238,34 @@ public final class VaultStorage implements IItemHandlerModifiable {
 
         int max = node.key.maxStackSize();
         usedSlots += ceilDiv(newCount, max) - ceilDiv(old, max);
-        node.count = newCount;
-        if (newCount <= 0) remove(node);
+        node.count = Math.max(0, newCount);
+        recordChange(node);
+        if (node.count <= 0) remove(node);
 
         modCount++;
         if (notify) changeListener.accept(-1);
+    }
+
+    private void recordChange(Node node) {
+        unlinkChanged(node);
+        node.prevChanged = changedTail;
+        node.nextChanged = null;
+        if (changedTail != null) changedTail.nextChanged = node;
+        else changedHead = node;
+        changedTail = node;
+        node.linked = true;
+        node.changeSeq = ++changeSeq;
+    }
+
+    private void unlinkChanged(Node node) {
+        if (!node.linked) return;
+        if (node.prevChanged != null) node.prevChanged.nextChanged = node.nextChanged;
+        else changedHead = node.nextChanged;
+        if (node.nextChanged != null) node.nextChanged.prevChanged = node.prevChanged;
+        else changedTail = node.prevChanged;
+        node.prevChanged = null;
+        node.nextChanged = null;
+        node.linked = false;
     }
 
     private void remove(Node node) {
@@ -178,7 +275,44 @@ public final class VaultStorage implements IItemHandlerModifiable {
             order.set(node.index, last);
             last.index = node.index;
         }
+        node.index = -1;
+        node.view = null;
+
+        List<Node> variants = byItem.get(node.key.item());
+        if (variants != null) {
+            variants.remove(node);
+            if (variants.isEmpty()) byItem.remove(node.key.item());
+        }
+
+        tombstones.put(node.key, node);
+        if (tombstones.size() > MAX_TOMBSTONES) trimTombstones();
         keysVersion++;
+    }
+
+    /** Drops the oldest tombstones down to half the limit. Rare, so walking from the head is fine. */
+    private void trimTombstones() {
+        Node node = changedHead;
+        while (node != null && tombstones.size() > MAX_TOMBSTONES / 2) {
+            Node next = node.nextChanged;
+            if (node.index < 0) {
+                trimmedSeq = Math.max(trimmedSeq, node.changeSeq);
+                unlinkChanged(node);
+                tombstones.remove(node.key);
+            }
+            node = next;
+        }
+    }
+
+    private ItemStack viewOf(Node node) {
+        int expected = (int) Math.min(node.count, node.key.maxStackSize());
+        ItemStack view = node.view;
+        // The count check also catches a caller that shrank or grew the shared stack.
+        if (view == null || view.getCount() != expected || view.getItem() != node.key.item()) {
+            view = node.key.createStack();
+            view.setCount(expected);
+            node.view = view;
+        }
+        return view;
     }
 
     private static long ceilDiv(long value, int by) {
@@ -190,13 +324,11 @@ public final class VaultStorage implements IItemHandlerModifiable {
         return order.size() + 1;
     }
 
+    /** Returns a shared stack (see {@link #peekStack}): callers must not modify it, per the IItemHandler contract. */
     @Override
     public @NotNull ItemStack getStackInSlot(int slot) {
         if (slot < 0 || slot >= order.size()) return ItemStack.EMPTY;
-        Node node = order.get(slot);
-        ItemStack stack = node.key.createStack();
-        stack.setCount((int) Math.min(node.count, node.key.maxStackSize()));
-        return stack;
+        return viewOf(order.get(slot));
     }
 
     @Override

@@ -3,6 +3,7 @@ package com.astrogreg.gregvaults.network;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Recipe;
@@ -12,6 +13,8 @@ import net.minecraftforge.network.NetworkEvent;
 import com.astrogreg.gregvaults.common.data.screen.AbstractVaultMenu;
 import com.astrogreg.gregvaults.common.data.storage.VaultStorage;
 
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.function.Supplier;
 
 public class CPacketFillCraftingGrid {
@@ -144,24 +147,42 @@ public class CPacketFillCraftingGrid {
         }
     }
 
+    /**
+     * Finds a stored item for the ingredient through the storage's per-item index, using the server's
+     * own keys only. No key is ever built from an ingredient or client stack, so NBT differences such as
+     * an injected Damage:0 can't cause a miss, and nothing scans the whole vault unless the ingredient
+     * lists no items at all.
+     */
     private static ItemStack extractMatching(VaultStorage storage, Ingredient ing, ItemStack preferred) {
-        for (ItemStack candidate : ing.getItems()) {
-            if (candidate.isEmpty()) continue;
-            if (!preferred.isEmpty() && !ItemStack.isSameItem(candidate, preferred)) continue;
-            VaultStorage.StackKey key = VaultStorage.StackKey.of(candidate);
-            if (storage.getCount(key) <= 0) continue;
-            ItemStack extracted = storage.extract(key, 1, false);
-            if (!extracted.isEmpty()) return extracted;
+        Set<Item> items = new LinkedHashSet<>();
+        if (!preferred.isEmpty()) {
+            items.add(preferred.getItem());
+        } else {
+            for (ItemStack candidate : ing.getItems()) {
+                if (!candidate.isEmpty()) items.add(candidate.getItem());
+            }
         }
 
+        for (Item item : items) {
+            for (VaultStorage.StackKey key : storage.getVariants(item)) {
+                ItemStack extracted = extractIfMatches(storage, ing, key);
+                if (!extracted.isEmpty()) return extracted;
+            }
+        }
+        if (!items.isEmpty()) return ItemStack.EMPTY;
+
+        // An ingredient that lists no items can only be matched by testing everything.
         for (VaultStorage.Entry entry : storage.getEntries()) {
-            ItemStack display = entry.displayStack();
-            if (!ing.test(display)) continue;
-            if (!preferred.isEmpty() && !ItemStack.isSameItem(display, preferred)) continue;
-            ItemStack extracted = storage.extract(entry.key(), 1, false);
+            ItemStack extracted = extractIfMatches(storage, ing, entry.key());
             if (!extracted.isEmpty()) return extracted;
         }
         return ItemStack.EMPTY;
+    }
+
+    private static ItemStack extractIfMatches(VaultStorage storage, Ingredient ing, VaultStorage.StackKey key) {
+        ItemStack view = storage.peekStack(key);
+        if (view.isEmpty() || !ing.test(view)) return ItemStack.EMPTY;
+        return storage.extract(key, 1, false);
     }
 
     private static ItemStack tryExtractPlayerInv(AbstractVaultMenu menu, ServerPlayer player, Ingredient ing,
