@@ -83,6 +83,10 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     private int pendingScroll = -1; // -1 when nothing is waiting
     private int scrollCooldown;
     private boolean suppressScrollQueue;
+    /** Server pages are ignored until one shows this row, so in-flight replies can't snap the bar back. */
+    private static final int SCROLL_ECHO_TIMEOUT_TICKS = 20;
+    private int awaitingScroll = -1; // -1 when not waiting
+    private int awaitingTicks;
 
     protected AbstractVaultScreen(T menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
@@ -145,22 +149,22 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         List<IconButton> buttons = new ArrayList<>();
         buttons.add(new IconButton(BTN_X_OFFSET, 3,
                 Component.literal("Sort: Name"), () -> {
-            nameSortReversed = !nameSortReversed;
-            currentSortMode = VaultSortMode.NAME;
-            currentSortReversed = nameSortReversed;
-            resetScrollbar();
-            VaultNetwork.CHANNEL.sendToServer(
-                    CPacketVaultAction.sort(VaultSortMode.NAME, nameSortReversed));
-        }));
+                    nameSortReversed = !nameSortReversed;
+                    currentSortMode = VaultSortMode.NAME;
+                    currentSortReversed = nameSortReversed;
+                    resetScrollbar();
+                    VaultNetwork.CHANNEL.sendToServer(
+                            CPacketVaultAction.sort(VaultSortMode.NAME, nameSortReversed));
+                }));
         buttons.add(new IconButton(BTN_X_OFFSET, 3 + BTN_SIZE + BTN_GAP,
                 Component.literal("Sort: Amount"), () -> {
-            amountSortReversed = !amountSortReversed;
-            currentSortMode = VaultSortMode.COUNT;
-            currentSortReversed = amountSortReversed;
-            resetScrollbar();
-            VaultNetwork.CHANNEL.sendToServer(
-                    CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
-        }));
+                    amountSortReversed = !amountSortReversed;
+                    currentSortMode = VaultSortMode.COUNT;
+                    currentSortReversed = amountSortReversed;
+                    resetScrollbar();
+                    VaultNetwork.CHANNEL.sendToServer(
+                            CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
+                }));
         return buttons;
     }
 
@@ -174,12 +178,22 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
 
     public void syncScrollFromServer(int scrollRow) {
         if (pendingScroll >= 0) return; // the player has a newer scroll that is not sent yet
+        if (awaitingScroll >= 0) {
+            if (scrollRow != awaitingScroll) return; // reply to an older scroll
+            awaitingScroll = -1;
+        }
         setScrollbarQuietly(scrollRow);
     }
 
     private void resetScrollbar() {
         pendingScroll = -1;
+        expectScrollRow(0); // the server resets to row 0 on search and sort changes
         setScrollbarQuietly(0);
+    }
+
+    private void expectScrollRow(int row) {
+        awaitingScroll = row;
+        awaitingTicks = SCROLL_ECHO_TIMEOUT_TICKS;
     }
 
     /** Moves the scrollbar without sending a scroll packet. */
@@ -205,6 +219,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         int row = pendingScroll;
         pendingScroll = -1;
         scrollCooldown = SCROLL_MIN_INTERVAL_TICKS;
+        expectScrollRow(row);
         VaultNetwork.CHANNEL.sendToServer(CPacketVaultAction.scroll(row));
     }
 
@@ -219,6 +234,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     protected void containerTick() {
         super.containerTick();
         if (scrollCooldown > 0) scrollCooldown--;
+        if (awaitingScroll >= 0 && --awaitingTicks <= 0) awaitingScroll = -1; // server clamped or skipped it
         if (pendingScroll >= 0 && scrollCooldown <= 0) flushScroll();
         if (pendingSearch != null && --searchDelay <= 0) flushSearch();
 

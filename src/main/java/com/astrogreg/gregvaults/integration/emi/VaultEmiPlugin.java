@@ -15,8 +15,7 @@ public class VaultEmiPlugin implements EmiPlugin {
         registry.addRecipeHandler(VaultRegistry.VAULT_MENU.get(), new VaultRecipeHandler<>());
         registry.addRecipeHandler(VaultRegistry.VAULT_TERMINAL_MENU.get(), new VaultRecipeHandler<>());
 
-        VaultEmiStackProvider provider = new VaultEmiStackProvider();
-        registry.addStackProvider(VaultScreen.class, provider);
-        registry.addStackProvider(VaultTerminalScreen.class, provider);
+        registry.addStackProvider(VaultScreen.class, new VaultEmiStackProvider<>());
+        registry.addStackProvider(VaultTerminalScreen.class, new VaultEmiStackProvider<>());
     }
 }
