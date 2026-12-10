@@ -94,7 +94,8 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         this.playerInventory = playerInventory;
         this.vaultHandler = vaultHandler;
         this.machine = machine;
-        this.totalSlots = Math.max(0, vaultHandler instanceof VaultStorage storage ? storage.getCapacity() : totalSlots);
+        this.totalSlots = Math.max(0,
+                vaultHandler instanceof VaultStorage storage ? storage.getCapacity() : totalSlots);
 
         int usedRows = Math.max(1, (int) Math.ceil(this.totalSlots / (double) COLS));
         this.visibleRows = Math.min(usedRows, MAX_ROWS);

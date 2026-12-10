@@ -165,7 +165,6 @@ public final class VaultStorage implements IItemHandlerModifiable {
         return value <= 0 ? 0 : (value + by - 1) / by;
     }
 
-
     @Override
     public int getSlots() {
         return order.size() + 1;

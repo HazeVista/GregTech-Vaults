@@ -20,7 +20,7 @@ import java.util.List;
 
 @SuppressWarnings("all")
 public class VaultRecipeHandler<T extends AbstractContainerMenu>
-        implements StandardRecipeHandler<T> {
+                               implements StandardRecipeHandler<T> {
 
     // EMI asks for the inventory a lot so the EmiStack
     // list is only rebuilt when the vault data changed

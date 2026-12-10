@@ -38,8 +38,8 @@ import java.util.List;
 import static com.gregtechceu.gtceu.api.pattern.util.RelativeDirection.*;
 
 public class VaultMachine
-        extends MultiblockControllerMachine
-        implements IDropSaveMachine, IMachineModifyDrops {
+                          extends MultiblockControllerMachine
+                          implements IDropSaveMachine, IMachineModifyDrops {
 
     private static final int MAX_STORAGE_SLOTS = 1_000_000;
 
@@ -217,12 +217,12 @@ public class VaultMachine
 
     @Override
     public InteractionResult onUse(
-            BlockState state,
-            Level level,
-            BlockPos pos,
-            Player player,
-            InteractionHand hand,
-            BlockHitResult hit) {
+                                   BlockState state,
+                                   Level level,
+                                   BlockPos pos,
+                                   Player player,
+                                   InteractionHand hand,
+                                   BlockHitResult hit) {
         if (!level.isClientSide && player instanceof ServerPlayer serverPlayer) {
             InteractionResult result = openUi(serverPlayer);
             if (result != InteractionResult.SUCCESS) return result;
