@@ -107,6 +107,7 @@ legacyForge {
             sourceSet = sourceSets.main
             systemProperty('forge.enabledGameTestNamespaces', project.mod_id)
             programArguments.addAll('--nogui', '--world', 'world-extra')
+            gameDirectory.set(file('run/server'))
         }
         data {
             data()
