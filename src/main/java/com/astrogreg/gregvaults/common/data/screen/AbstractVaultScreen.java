@@ -151,22 +151,22 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         List<IconButton> buttons = new ArrayList<>();
         buttons.add(new IconButton(BTN_X_OFFSET, 3,
                 Component.literal("Sort: Name"), () -> {
-            nameSortReversed = !nameSortReversed;
-            currentSortMode = VaultSortMode.NAME;
-            currentSortReversed = nameSortReversed;
-            resetScrollbar();
-            VaultNetwork.CHANNEL.sendToServer(
-                    CPacketVaultAction.sort(VaultSortMode.NAME, nameSortReversed));
-        }));
+                    nameSortReversed = !nameSortReversed;
+                    currentSortMode = VaultSortMode.NAME;
+                    currentSortReversed = nameSortReversed;
+                    resetScrollbar();
+                    VaultNetwork.CHANNEL.sendToServer(
+                            CPacketVaultAction.sort(VaultSortMode.NAME, nameSortReversed));
+                }));
         buttons.add(new IconButton(BTN_X_OFFSET, 3 + BTN_SIZE + BTN_GAP,
                 Component.literal("Sort: Amount"), () -> {
-            amountSortReversed = !amountSortReversed;
-            currentSortMode = VaultSortMode.COUNT;
-            currentSortReversed = amountSortReversed;
-            resetScrollbar();
-            VaultNetwork.CHANNEL.sendToServer(
-                    CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
-        }));
+                    amountSortReversed = !amountSortReversed;
+                    currentSortMode = VaultSortMode.COUNT;
+                    currentSortReversed = amountSortReversed;
+                    resetScrollbar();
+                    VaultNetwork.CHANNEL.sendToServer(
+                            CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
+                }));
         return buttons;
     }
 
@@ -313,6 +313,13 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         } finally {
             graphics.disableScissor();
         }
+
+        graphics.pose().pushPose();
+        graphics.pose().translate(0, 0, 250);
+        int edgeWidth = AbstractVaultMenu.COLS * TEX_ROW_H;
+        graphics.blit(TEXTURE, clipLeft, clipTop, 7, 17, edgeWidth, 1);
+        graphics.blit(TEXTURE, clipLeft, clipBottom - 1, 7, 17 + TEX_ROW_H - 1, edgeWidth, 1);
+        graphics.pose().popPose();
     }
 
     /** Screen x of a page cell. */

@@ -95,6 +95,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
     private boolean countResortPending;
     private long nextCountResortTick;
     private final VaultStorage.StackKey[] refillKeys = new VaultStorage.StackKey[9];
+    private final boolean[] vaultSupplied = new boolean[9];
     private CraftingRecipe cachedRecipe;
 
     private static final int EMI_SYNC_INTERVAL_TICKS = 5;
@@ -664,7 +665,29 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         }
     }
 
+    private void predictRefill() {
+        for (int slot = 0; slot < craftingGrid.getContainerSize(); slot++) {
+            ItemStack needed = lastGridIngredients[slot];
+            if (needed == null || needed.isEmpty() || !vaultSupplied[slot]) continue;
+            if (!craftingGrid.getItem(slot).isEmpty()) continue;
+            craftingGrid.setItem(slot, needed.copyWithCount(1));
+        }
+    }
+
+    @Override
+    public void setItem(int slotId, int stateId, ItemStack stack) {
+        super.setItem(slotId, stateId, stack);
+        int gridSlot = slotId - craftingSlotsStart;
+        if (gridSlot >= 0 && gridSlot < vaultSupplied.length && playerInventory.player.level().isClientSide) {
+            vaultSupplied[gridSlot] = !stack.isEmpty();
+        }
+    }
+
     private void refillGridFromVault() {
+        if (playerInventory.player.level().isClientSide) {
+            predictRefill();
+            return;
+        }
         for (int slot = 0; slot < craftingGrid.getContainerSize(); slot++) {
             ItemStack needed = lastGridIngredients[slot];
             if (needed == null || needed.isEmpty() || !craftingGrid.getItem(slot).isEmpty()) continue;
