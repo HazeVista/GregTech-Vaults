@@ -4,6 +4,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
@@ -75,11 +76,19 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     private boolean amountSortReversed;
     private boolean freezeSent;
 
+    private static final int SEARCH_DEBOUNCE_TICKS = 3; // about 150 ms
+    private static final int SCROLL_MIN_INTERVAL_TICKS = 2;
+    private String pendingSearch; // null when nothing is waiting
+    private int searchDelay;
+    private int pendingScroll = -1; // -1 when nothing is waiting
+    private int scrollCooldown;
+    private boolean suppressScrollQueue;
+
     protected AbstractVaultScreen(T menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
         this.visibleRows = menu.visibleRows;
         this.scrollbar = new VaultScrollbar(visibleRows, this::maxScroll,
-                scrollRow -> VaultNetwork.CHANNEL.sendToServer(CPacketVaultAction.scroll(scrollRow)));
+                this::queueScroll);
         this.imageWidth = TEX_W;
         this.imageHeight = menu.hotbarY + AbstractVaultMenu.SLOT_SIZE + 4;
     }
@@ -107,8 +116,9 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         searchBox.setBordered(false);
         searchBox.setTextColor(0xFFFFFF);
         searchBox.setResponder(query -> {
-            scrollbar.setScrollOffset(0);
-            VaultNetwork.CHANNEL.sendToServer(CPacketVaultAction.search(query));
+            resetScrollbar(); // the server also resets the scroll on a search change
+            pendingSearch = query;
+            searchDelay = SEARCH_DEBOUNCE_TICKS;
         });
         addRenderableWidget(searchBox);
 
@@ -135,22 +145,22 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         List<IconButton> buttons = new ArrayList<>();
         buttons.add(new IconButton(BTN_X_OFFSET, 3,
                 Component.literal("Sort: Name"), () -> {
-                    nameSortReversed = !nameSortReversed;
-                    currentSortMode = VaultSortMode.NAME;
-                    currentSortReversed = nameSortReversed;
-                    scrollbar.setScrollOffset(0);
-                    VaultNetwork.CHANNEL.sendToServer(
-                            CPacketVaultAction.sort(VaultSortMode.NAME, nameSortReversed));
-                }));
+            nameSortReversed = !nameSortReversed;
+            currentSortMode = VaultSortMode.NAME;
+            currentSortReversed = nameSortReversed;
+            resetScrollbar();
+            VaultNetwork.CHANNEL.sendToServer(
+                    CPacketVaultAction.sort(VaultSortMode.NAME, nameSortReversed));
+        }));
         buttons.add(new IconButton(BTN_X_OFFSET, 3 + BTN_SIZE + BTN_GAP,
                 Component.literal("Sort: Amount"), () -> {
-                    amountSortReversed = !amountSortReversed;
-                    currentSortMode = VaultSortMode.COUNT;
-                    currentSortReversed = amountSortReversed;
-                    scrollbar.setScrollOffset(0);
-                    VaultNetwork.CHANNEL.sendToServer(
-                            CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
-                }));
+            amountSortReversed = !amountSortReversed;
+            currentSortMode = VaultSortMode.COUNT;
+            currentSortReversed = amountSortReversed;
+            resetScrollbar();
+            VaultNetwork.CHANNEL.sendToServer(
+                    CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
+        }));
         return buttons;
     }
 
@@ -163,12 +173,55 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     }
 
     public void syncScrollFromServer(int scrollRow) {
-        scrollbar.setScrollOffset(scrollRow);
+        if (pendingScroll >= 0) return; // the player has a newer scroll that is not sent yet
+        setScrollbarQuietly(scrollRow);
+    }
+
+    private void resetScrollbar() {
+        pendingScroll = -1;
+        setScrollbarQuietly(0);
+    }
+
+    /** Moves the scrollbar without sending a scroll packet. */
+    private void setScrollbarQuietly(int row) {
+        suppressScrollQueue = true;
+        try {
+            scrollbar.setScrollOffset(row);
+        } finally {
+            suppressScrollQueue = false;
+        }
+    }
+
+    /** Scrollbar callback. Always keeps the latest row; sends at most one packet per 2 ticks. */
+    private void queueScroll(int row) {
+        if (suppressScrollQueue) return;
+        pendingScroll = row;
+        if (scrollCooldown <= 0) flushScroll();
+    }
+
+    private void flushScroll() {
+        if (pendingScroll < 0) return;
+        flushSearch(); // keep the order the player did things in
+        int row = pendingScroll;
+        pendingScroll = -1;
+        scrollCooldown = SCROLL_MIN_INTERVAL_TICKS;
+        VaultNetwork.CHANNEL.sendToServer(CPacketVaultAction.scroll(row));
+    }
+
+    private void flushSearch() {
+        if (pendingSearch == null) return;
+        String query = pendingSearch;
+        pendingSearch = null;
+        VaultNetwork.CHANNEL.sendToServer(CPacketVaultAction.search(query));
     }
 
     @Override
     protected void containerTick() {
         super.containerTick();
+        if (scrollCooldown > 0) scrollCooldown--;
+        if (pendingScroll >= 0 && scrollCooldown <= 0) flushScroll();
+        if (pendingSearch != null && --searchDelay <= 0) flushSearch();
+
         boolean shift = hasShiftDown();
         if (shift != freezeSent) {
             freezeSent = shift;
@@ -362,6 +415,27 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
             return -1;
         }
         return relativeY / TEX_ROW_H * AbstractVaultMenu.COLS + relativeX / TEX_ROW_H;
+    }
+
+    // ---- Recipe viewer hooks ----
+
+    public VaultCatalogEntry getCatalogEntryAt(double mouseX, double mouseY) {
+        int index = catalogIndexAt(mouseX, mouseY);
+        if (index < 0) return null;
+        List<VaultCatalogEntry> page = menu.getCatalogPage();
+        return index < page.size() ? page.get(index) : null;
+    }
+
+    public Rect2i getCatalogCellArea(double mouseX, double mouseY) {
+        int index = catalogIndexAt(mouseX, mouseY);
+        if (index < 0) return null;
+        int x = leftPos + AbstractVaultMenu.SLOTS_X + index % AbstractVaultMenu.COLS * TEX_ROW_H;
+        int y = topPos + AbstractVaultMenu.SLOTS_Y + index / AbstractVaultMenu.COLS * TEX_ROW_H;
+        return new Rect2i(x, y, 16, 16);
+    }
+
+    public boolean isSearchFocused() {
+        return searchBox != null && searchBox.isFocused();
     }
 
     @Override

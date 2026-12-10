@@ -271,6 +271,11 @@ public final class VaultStorage implements IItemHandlerModifiable {
             return new StackKey(item, tag, true);
         }
 
+        /** Takes ownership of {@code tag}: the caller must not keep or modify it afterwards. Skips the copy. */
+        public static StackKey ofOwned(Item item, @Nullable CompoundTag tag) {
+            return new StackKey(item, tag, false);
+        }
+
         public Item item() {
             return item;
         }

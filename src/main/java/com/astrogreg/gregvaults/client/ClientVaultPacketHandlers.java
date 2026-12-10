@@ -12,6 +12,9 @@ import com.astrogreg.gregvaults.network.SPacketVaultInventory;
 @OnlyIn(Dist.CLIENT)
 public final class ClientVaultPacketHandlers {
 
+    private static int inventoryContainerId = -1;
+    private static int inventoryEpoch = -1;
+
     private ClientVaultPacketHandlers() {}
 
     public static void handleCatalog(SPacketVaultCatalog packet) {
@@ -30,6 +33,14 @@ public final class ClientVaultPacketHandlers {
         if (minecraft.player == null) return;
         if (!(minecraft.player.containerMenu instanceof AbstractVaultMenu menu)) return;
         if (menu.containerId != packet.containerId()) return;
+
+        if (packet.reset()) {
+            if (packet.containerId() == inventoryContainerId && packet.epoch() < inventoryEpoch) return;
+            inventoryContainerId = packet.containerId();
+            inventoryEpoch = packet.epoch();
+        } else if (packet.containerId() != inventoryContainerId || packet.epoch() != inventoryEpoch) {
+            return;
+        }
         ClientVaultInventory.apply(packet.containerId(), packet.reset(), packet.entries());
     }
 }

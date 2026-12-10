@@ -28,6 +28,7 @@ import com.astrogreg.gregvaults.network.VaultNetwork;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public abstract class AbstractVaultMenu extends AbstractContainerMenu {
 
@@ -73,12 +74,23 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
     private VaultSortMode sortMode = VaultSortMode.NAME;
     private boolean sortReversed;
 
+    /** Catalog pages go out at most once per this many ticks per viewer. */
+    private static final int CATALOG_SEND_INTERVAL_TICKS = 3;
+    private boolean catalogSendPending;
+    private long catalogNextSendTick;
+    private int sentScrollRow = -1;
+    private int sentTotal = -1;
+    private List<VaultCatalogEntry> sentPage = List.of();
+
     private final Map<VaultStorage.StackKey, KeyInfo> keyInfoCache = new HashMap<>();
     private int catalogKeysVersion = -1; // -1 forces a full rebuild
     private final VaultStorage.StackKey[] refillKeys = new VaultStorage.StackKey[9];
     private CraftingRecipe cachedRecipe;
 
     private static final int EMI_SYNC_INTERVAL_TICKS = 5;
+    /** Snapshot ids are unique across menus, so the client can tell a stale chunk from a current one. */
+    private static final AtomicInteger EMI_EPOCHS = new AtomicInteger();
+    private int emiEpoch;
     @Nullable
     private ServerPlayer emiPlayer;
     private final Map<VaultStorage.StackKey, Long> emiSent = new HashMap<>();
@@ -221,9 +233,13 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         sendCatalogPage(player);
     }
 
+    /**
+     * Called on every vault change. Only marks the catalog stale; the page itself is sent from
+     * {@link #broadcastChanges()}, at most once per {@link #CATALOG_SEND_INTERVAL_TICKS}.
+     */
     public void refreshCatalog(ServerPlayer player) {
         catalogDirty = true;
-        sendCatalogPage(player);
+        catalogSendPending = true;
     }
 
     /** While frozen, catalog entries keep their positions; entries that run out stay as 0 until unfrozen. */
@@ -237,7 +253,14 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         }
     }
 
+    /** Sends the current page right now. Used for opening the menu and for direct player actions. */
     public void sendCatalogPage(ServerPlayer player) {
+        transmitCatalogPage(player, true);
+    }
+
+    private void transmitCatalogPage(ServerPlayer player, boolean force) {
+        catalogSendPending = false;
+        catalogNextSendTick = player.level().getGameTime() + CATALOG_SEND_INTERVAL_TICKS;
         if (!(vaultHandler instanceof VaultStorage storage)) return;
 
         List<VaultCatalogEntry> entries = getCatalogEntries(storage);
@@ -248,8 +271,23 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         int to = Math.min(from + getPageSize(), entries.size());
         List<VaultCatalogEntry> page = entries.subList(from, to);
 
-        VaultNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                new SPacketVaultCatalog(containerId, scrollRow, entries.size(), page));
+        if (!force && isAlreadySent(scrollRow, entries.size(), page)) return;
+        SPacketVaultCatalog packet = new SPacketVaultCatalog(containerId, scrollRow, entries.size(), page);
+        sentScrollRow = scrollRow;
+        sentTotal = entries.size();
+        sentPage = packet.entries();
+        VaultNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), packet);
+    }
+
+    /** Stacks are shared between rebuilds via keyInfoCache, so identity plus count is enough. */
+    private boolean isAlreadySent(int row, int total, List<VaultCatalogEntry> page) {
+        if (row != sentScrollRow || total != sentTotal || page.size() != sentPage.size()) return false;
+        for (int i = 0; i < page.size(); i++) {
+            VaultCatalogEntry now = page.get(i);
+            VaultCatalogEntry then = sentPage.get(i);
+            if (now.stack() != then.stack() || now.count() != then.count()) return false;
+        }
+        return true;
     }
 
     private static final class KeyInfo {
@@ -400,8 +438,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
 
     private void extractToCursor(VaultStorage storage, VaultStorage.StackKey key, boolean single) {
         ItemStack carried = getCarried();
-        ItemStack template = key.createStack();
-        int capacity = carried.isEmpty() ? template.getMaxStackSize() : carried.getMaxStackSize() - carried.getCount();
+        int capacity = carried.isEmpty() ? key.maxStackSize() : carried.getMaxStackSize() - carried.getCount();
         if (capacity <= 0) return;
 
         int amount;
@@ -455,6 +492,10 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
     @Override
     public void broadcastChanges() {
         super.broadcastChanges();
+        if (catalogSendPending && playerInventory.player instanceof ServerPlayer viewer &&
+                viewer.level().getGameTime() >= catalogNextSendTick) {
+            transmitCatalogPage(viewer, false);
+        }
         if (emiPlayer != null && vaultHandler instanceof VaultStorage storage &&
                 storage.getModCount() != emiLastMod) {
             long now = emiPlayer.level().getGameTime();
@@ -468,6 +509,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
     private void syncEmiInventory(boolean reset) {
         ServerPlayer target = emiPlayer;
         if (target == null || !(vaultHandler instanceof VaultStorage storage)) return;
+        if (reset) emiEpoch = EMI_EPOCHS.incrementAndGet();
 
         List<SPacketVaultInventory.Entry> changes = new ArrayList<>();
         storage.forEachCount((key, count) -> {
@@ -486,7 +528,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         emiLastMod = storage.getModCount();
 
         if (changes.isEmpty() && !reset) return;
-        for (SPacketVaultInventory packet : SPacketVaultInventory.split(containerId, reset, changes)) {
+        for (SPacketVaultInventory packet : SPacketVaultInventory.split(containerId, emiEpoch, reset, changes)) {
             VaultNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> target), packet);
         }
     }
@@ -670,6 +712,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
     @Override
     public void removed(Player player) {
         emiPlayer = null;
+        catalogSendPending = false;
         emiSent.clear();
         if (!player.level().isClientSide) {
             returnCraftingGrid(player);
