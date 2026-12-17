@@ -23,11 +23,12 @@ public class VaultScreenState {
         return cached;
     }
 
-    public static void save(VaultSortMode sortMode, boolean sortReversed, String searchQuery) {
+    public static void save(VaultSortMode sortMode, boolean sortReversed, String searchQuery, boolean syncEnabled) {
         State state = get();
         state.sortMode = sortMode;
         state.sortReversed = sortReversed;
         state.searchQuery = searchQuery != null ? searchQuery : "";
+        state.syncEnabled = syncEnabled;
         persist();
     }
 
@@ -64,5 +65,6 @@ public class VaultScreenState {
         public VaultSortMode sortMode = VaultSortMode.NAME;
         public boolean sortReversed = false;
         public String searchQuery = "";
+        public boolean syncEnabled = false;
     }
 }

@@ -11,8 +11,11 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraftforge.fml.ModList;
 
 import com.astrogreg.gregvaults.GregTechVaults;
+import com.astrogreg.gregvaults.integration.emi.VaultEmiPlugin;
+import com.astrogreg.gregvaults.integration.jei.VaultJeiPlugin;
 import com.astrogreg.gregvaults.network.CPacketVaultAction;
 import com.astrogreg.gregvaults.network.CPacketVaultCatalogClick;
 import com.astrogreg.gregvaults.network.VaultNetwork;
@@ -37,6 +40,10 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
             "textures/gui/overlay/highest_first.png");
     protected static final ResourceLocation LOWEST_TEXTURE = new ResourceLocation(GregTechVaults.MOD_ID,
             "textures/gui/overlay/lowest_first.png");
+    protected static final ResourceLocation SYNC_ON = new ResourceLocation(GregTechVaults.MOD_ID,
+            "textures/gui/overlay/sync_on.png");
+    protected static final ResourceLocation SYNC_OFF = new ResourceLocation(GregTechVaults.MOD_ID,
+            "textures/gui/overlay/sync_off.png");
 
     protected static final int TEX_W = 176;
     protected static final int TEX_TOP_H = 17;
@@ -75,6 +82,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     private boolean nameSortReversed;
     private boolean amountSortReversed;
     private boolean freezeSent;
+    private boolean syncEnabled;
 
     private static final int SEARCH_DEBOUNCE_TICKS = 3; // about 150 ms
     private static final int SCROLL_MIN_INTERVAL_TICKS = 2;
@@ -126,6 +134,17 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
             pendingSearch = query;
             searchDelay = SEARCH_DEBOUNCE_TICKS;
         });
+        searchBox.setResponder(query -> {
+            if (syncEnabled) {
+                if (ModList.get().isLoaded("emi")) {
+                    String current = VaultEmiPlugin.getEmiText();
+                    if (current != null && !current.equals(query)) VaultEmiPlugin.setEmiText(query);
+                } else if (ModList.get().isLoaded("jei")) {
+                    String current = VaultJeiPlugin.getJeiText();
+                    if (current != null && !current.equals(query)) VaultJeiPlugin.setJeiText(query);
+                }
+            }
+        });
         addRenderableWidget(searchBox);
 
         List<IconButton> buttons = createButtons();
@@ -144,6 +163,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
             searchBox.setValue(state.searchQuery);
         }
         if (AUTO_FOCUS_SEARCH) setInitialFocus(searchBox);
+        syncEnabled = state.syncEnabled;
         onInit();
     }
 
@@ -166,6 +186,17 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
                     resetScrollbar();
                     VaultNetwork.CHANNEL.sendToServer(
                             CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
+                }));
+        buttons.add(new IconButton(BTN_X_OFFSET, 3 + (BTN_SIZE * 2) + (BTN_GAP * 2),
+                Component.literal("Emi/Jei Search Bar Sync"), () -> {
+                    syncEnabled = !syncEnabled;
+                    if (syncEnabled) {
+                        if (ModList.get().isLoaded("emi")) {
+                            VaultEmiPlugin.setEmiText(searchBox.getValue());
+                        } else if (syncEnabled && ModList.get().isLoaded("jei")) {
+                            VaultJeiPlugin.setJeiText(searchBox.getValue());
+                        }
+                    }
                 }));
         return buttons;
     }
@@ -256,6 +287,20 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         if (shift != freezeSent) {
             freezeSent = shift;
             VaultNetwork.CHANNEL.sendToServer(CPacketVaultAction.freeze(shift));
+        }
+
+        if (syncEnabled) {
+            if (ModList.get().isLoaded("emi")) {
+                String emiText = VaultEmiPlugin.getEmiText();
+                if (emiText != null && !emiText.equals(searchBox.getValue())) {
+                    searchBox.setValue(emiText);
+                }
+            } else if (ModList.get().isLoaded("jei")) {
+                String jeiText = VaultJeiPlugin.getJeiText();
+                if (jeiText != null && !jeiText.equals(searchBox.getValue())) {
+                    searchBox.setValue(jeiText);
+                }
+            }
         }
     }
 
@@ -360,7 +405,8 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     private void renderButtonIcons(GuiGraphics graphics) {
         ResourceLocation[] icons = {
                 nameSortReversed ? Z_FIRST_TEXTURE : A_FIRST_TEXTURE,
-                amountSortReversed ? LOWEST_TEXTURE : HIGHEST_TEXTURE
+                amountSortReversed ? LOWEST_TEXTURE : HIGHEST_TEXTURE,
+                syncEnabled ? SYNC_ON : SYNC_OFF
         };
         for (int index = 0; index < iconButtons.size(); index++) {
             IconButton button = iconButtons.get(index);
@@ -513,7 +559,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     @Override
     public void onClose() {
         VaultScreenState.save(currentSortMode, currentSortReversed,
-                searchBox != null ? searchBox.getValue() : "");
+                searchBox != null ? searchBox.getValue() : "", syncEnabled);
         super.onClose();
     }
 
