@@ -13,14 +13,18 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
 
 import com.astrogreg.gregvaults.GregTechVaults;
+import com.astrogreg.gregvaults.client.ClientVaultInventory;
+import com.astrogreg.gregvaults.client.VaultEmiSearchSync;
+import com.astrogreg.gregvaults.client.VaultKeyBindings;
+import com.astrogreg.gregvaults.network.CPacketCraftingGridAction;
 import com.astrogreg.gregvaults.network.CPacketVaultAction;
 import com.astrogreg.gregvaults.network.CPacketVaultCatalogClick;
 import com.astrogreg.gregvaults.network.VaultNetwork;
-import org.jetbrains.annotations.NotNull;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @SuppressWarnings("all")
 public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends AbstractContainerScreen<T> {
@@ -29,14 +33,6 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
             "textures/gui/container/generic_54.png");
     protected static final ResourceLocation ARROW_TEXTURE = new ResourceLocation(GregTechVaults.MOD_ID,
             "textures/gui/overlay/crafting_table.png");
-    protected static final ResourceLocation A_FIRST_TEXTURE = new ResourceLocation(GregTechVaults.MOD_ID,
-            "textures/gui/overlay/a_first.png");
-    protected static final ResourceLocation Z_FIRST_TEXTURE = new ResourceLocation(GregTechVaults.MOD_ID,
-            "textures/gui/overlay/z_first.png");
-    protected static final ResourceLocation HIGHEST_TEXTURE = new ResourceLocation(GregTechVaults.MOD_ID,
-            "textures/gui/overlay/highest_first.png");
-    protected static final ResourceLocation LOWEST_TEXTURE = new ResourceLocation(GregTechVaults.MOD_ID,
-            "textures/gui/overlay/lowest_first.png");
 
     protected static final int TEX_W = 176;
     protected static final int TEX_TOP_H = 17;
@@ -61,33 +57,50 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     private static final int SCROLLBAR_WIDTH = 13;
     private static final int SCROLLBAR_TOP_MARGIN = 4;
     private static final int SCROLLBAR_BOTTOM_MARGIN = 4;
-    private static final int BTN_X_OFFSET = -20;
-    private static final int BTN_SIZE = 18;
+    private static final int BTN_W = 32;
+    private static final int BTN_H = 12;
     private static final int BTN_GAP = 2;
+    private static final int BTN_REL_X = -(BTN_W + 2);
+    private static final int SORT_BTN_REL_Y = 3;
+    private static final int SYNC_BTN_REL_Y = SORT_BTN_REL_Y + BTN_H + BTN_GAP;
+    private static final int C_SYNC_ON = 0xFF1E7A1E;
+    private static final int C_SYNC_OFF = 0xFF808080;
+    private static final ResourceLocation GRID_ICONS_TEXTURE = new ResourceLocation(GregTechVaults.MOD_ID,
+            "textures/gui/overlay/crafting_button_icons.png");
+    private static final int GRID_BTN_SIZE = 16;
+    private static final int GRID_BTN_GAP = 3;
+    private static final int GRID_BTN_SLOT_GAP = 2;
+    private static final int GRID_ICON_SIZE = 12;
+    private static final int GRID_ICON_SHEET_W = 3 * GRID_ICON_SIZE;
+    private static final int GRID_ICON_SHEET_H = 2 * GRID_ICON_SIZE;
+
+    private static final int[] STAR_ROWS = { 0b00100, 0b11111, 0b01110, 0b01010, 0b10001 };
+    private static final int C_STAR = 0xFFFFD83A;
+    private static final int C_STAR_SHADOW = 0xB0000000;
+
+    private int lastMouseX;
+    private int lastMouseY;
     protected final int visibleRows;
     private final VaultScrollbar scrollbar;
     protected EditBox searchBox;
-    private List<IconButton> iconButtons = List.of();
-    private int buttonScreenX;
-    private int buttonScreenY;
+    private VaultButton sortButton;
+    private VaultButton syncButton;
+    private final VaultButton[] gridButtons = new VaultButton[CPacketCraftingGridAction.Action.VALUES.length];
+    private final VaultEmiSearchSync emiSearchSync = new VaultEmiSearchSync();
     private VaultSortMode currentSortMode = VaultSortMode.NAME;
     private boolean currentSortReversed;
-    private boolean nameSortReversed;
-    private boolean amountSortReversed;
     private boolean freezeSent;
 
-    private static final int SEARCH_DEBOUNCE_TICKS = 3; // about 150 ms
+    private static final int SEARCH_DEBOUNCE_TICKS = 3;
     private static final int SCROLL_MIN_INTERVAL_TICKS = 2;
-    private String pendingSearch; // null when nothing is waiting
+    private String pendingSearch;
     private int searchDelay;
-    private int pendingScroll = -1; // -1 when nothing is waiting
+    private int pendingScroll = -1;
     private int scrollCooldown;
     private boolean suppressScrollQueue;
-    /** Server pages are ignored until one shows this row, so in-flight replies can't snap the bar back. */
     private static final int SCROLL_ECHO_TIMEOUT_TICKS = 20;
-    private int awaitingScroll = -1; // -1 when not waiting
+    private int awaitingScroll = -1;
     private int awaitingTicks;
-    /** Last row sent or synced; pixel moves inside the same row send nothing. */
     private int lastRequestedRow;
 
     protected AbstractVaultScreen(T menu, Inventory playerInventory, Component title) {
@@ -112,8 +125,6 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         scrollbar.setBounds(leftPos + TEX_W, topPos + TEX_TOP_H + SCROLLBAR_TOP_MARGIN,
                 SCROLLBAR_WIDTH,
                 visibleRows * TEX_ROW_H - SCROLLBAR_TOP_MARGIN - SCROLLBAR_BOTTOM_MARGIN);
-        buttonScreenX = leftPos;
-        buttonScreenY = topPos;
 
         searchBox = new EditBox(font, leftPos + SEARCH_X + 3, topPos + SEARCH_Y + 2,
                 SEARCH_W - 6, SEARCH_H - 4, Component.empty());
@@ -128,14 +139,18 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         });
         addRenderableWidget(searchBox);
 
-        List<IconButton> buttons = createButtons();
-        iconButtons = List.copyOf(buttons);
+        sortButton = new VaultButton(BTN_W, BTN_H);
+        sortButton.setPosition(leftPos + BTN_REL_X, topPos + SORT_BTN_REL_Y);
+        syncButton = new VaultButton(BTN_W, BTN_H);
+        syncButton.setPosition(leftPos + BTN_REL_X, topPos + SYNC_BTN_REL_Y);
+        for (int i = 0; i < gridButtons.length; i++) {
+            gridButtons[i] = new VaultButton(GRID_BTN_SIZE, GRID_BTN_SIZE);
+            gridButtons[i].setPosition(gridButtonX(), gridButtonY(i));
+        }
 
         VaultScreenState.State state = VaultScreenState.get();
         currentSortMode = state.sortMode;
         currentSortReversed = state.sortReversed;
-        if (state.sortMode == VaultSortMode.NAME) nameSortReversed = state.sortReversed;
-        else amountSortReversed = state.sortReversed;
 
         if (state.sortMode != VaultSortMode.NAME || state.sortReversed) {
             VaultNetwork.CHANNEL.sendToServer(CPacketVaultAction.sort(state.sortMode, state.sortReversed));
@@ -144,37 +159,101 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
             searchBox.setValue(state.searchQuery);
         }
         if (AUTO_FOCUS_SEARCH) setInitialFocus(searchBox);
+        emiSearchSync.reset();
         onInit();
-    }
-
-    private @NotNull List<IconButton> createButtons() {
-        List<IconButton> buttons = new ArrayList<>();
-        buttons.add(new IconButton(BTN_X_OFFSET, 3,
-                Component.literal("Sort: Name"), () -> {
-                    nameSortReversed = !nameSortReversed;
-                    currentSortMode = VaultSortMode.NAME;
-                    currentSortReversed = nameSortReversed;
-                    resetScrollbar();
-                    VaultNetwork.CHANNEL.sendToServer(
-                            CPacketVaultAction.sort(VaultSortMode.NAME, nameSortReversed));
-                }));
-        buttons.add(new IconButton(BTN_X_OFFSET, 3 + BTN_SIZE + BTN_GAP,
-                Component.literal("Sort: Amount"), () -> {
-                    amountSortReversed = !amountSortReversed;
-                    currentSortMode = VaultSortMode.COUNT;
-                    currentSortReversed = amountSortReversed;
-                    resetScrollbar();
-                    VaultNetwork.CHANNEL.sendToServer(
-                            CPacketVaultAction.sort(VaultSortMode.COUNT, amountSortReversed));
-                }));
-        return buttons;
     }
 
     protected void onInit() {}
 
     protected void renderExtras(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {}
 
-    /** Maximum scroll offset in pixels. */
+    private static String sortModeKey(VaultSortMode mode) {
+        return "gui.gregtechvaults.sort.mode." + mode.name().toLowerCase(Locale.ROOT);
+    }
+
+    private String sortLabel() {
+        String name = Component.translatable(sortModeKey(currentSortMode)).getString();
+        return currentSortReversed ? name + "*" : name;
+    }
+
+    private List<Component> sortTooltip() {
+        Component mode = Component.translatable(sortModeKey(currentSortMode));
+        Component title = currentSortReversed ?
+                Component.translatable("gui.gregtechvaults.sort.title.inverse", mode,
+                        Component.translatable("gui.gregtechvaults.sort.inverse")) :
+                Component.translatable("gui.gregtechvaults.sort.title", mode);
+        return List.of(title,
+                Component.translatable("gui.gregtechvaults.sort.hint").withStyle(ChatFormatting.GRAY));
+    }
+
+    private List<Component> syncTooltip() {
+        Component state = Component.translatable(ClientVaultInventory.isEmiSyncEnabled() ?
+                "gui.gregtechvaults.sync.on" : "gui.gregtechvaults.sync.off");
+        return List.of(Component.translatable("gui.gregtechvaults.sync.title", state),
+                Component.translatable("gui.gregtechvaults.sync.desc.search").withStyle(ChatFormatting.GRAY));
+    }
+
+    private void cycleSort(int step) {
+        int states = VaultSortMode.values().length * 2;
+        int index = currentSortMode.ordinal() * 2 + (currentSortReversed ? 1 : 0);
+        index = Math.floorMod(index + step, states);
+        currentSortMode = VaultSortMode.values()[index / 2];
+        currentSortReversed = index % 2 == 1;
+        resetScrollbar();
+        VaultNetwork.CHANNEL.sendToServer(CPacketVaultAction.sort(currentSortMode, currentSortReversed));
+    }
+
+    private void toggleEmiSync() {
+        ClientVaultInventory.setEmiSyncEnabled(!ClientVaultInventory.isEmiSyncEnabled());
+    }
+
+    private void renderButtons(GuiGraphics graphics, int mouseX, int mouseY) {
+        sortButton.render(graphics, font, mouseX, mouseY, sortLabel(), VaultButton.TEXT_COLOR);
+
+        boolean sync = ClientVaultInventory.isEmiSyncEnabled();
+        String syncLabel = Component.translatable("gui.gregtechvaults.sync.label").getString();
+        syncButton.render(graphics, font, mouseX, mouseY, syncLabel, sync ? C_SYNC_ON : C_SYNC_OFF);
+        renderGridButtons(graphics, mouseX, mouseY);
+    }
+
+    private void renderButtonTooltips(GuiGraphics graphics, int mouseX, int mouseY) {
+        if (sortButton.renderTooltip(graphics, font, mouseX, mouseY, sortTooltip())) return;
+        if (syncButton.renderTooltip(graphics, font, mouseX, mouseY, syncTooltip())) return;
+        for (int i = 0; i < gridButtons.length; i++) {
+            if (gridButtons[i].renderTooltip(graphics, font, mouseX, mouseY,
+                    gridButtonTooltip(CPacketCraftingGridAction.Action.VALUES[i]))) {
+                return;
+            }
+        }
+    }
+
+    // ---- Crafting grid buttons ----
+
+    private int gridButtonX() {
+        return leftPos + menu.craftGridX - 1 - GRID_BTN_SLOT_GAP - GRID_BTN_SIZE;
+    }
+
+    private int gridButtonY(int index) {
+        return topPos + menu.craftGridY - 1 + index * (GRID_BTN_SIZE + GRID_BTN_GAP);
+    }
+
+    private void renderGridButtons(GuiGraphics graphics, int mouseX, int mouseY) {
+        for (int i = 0; i < gridButtons.length; i++) {
+            VaultButton button = gridButtons[i];
+            button.render(graphics, font, mouseX, mouseY, "", VaultButton.TEXT_COLOR);
+            int inset = (GRID_BTN_SIZE - GRID_ICON_SIZE) / 2 + (button.isPressed() ? 1 : 0);
+            graphics.blit(GRID_ICONS_TEXTURE, gridButtonX() + inset, gridButtonY(i) + inset,
+                    i * GRID_ICON_SIZE, hasShiftDown() ? GRID_ICON_SIZE : 0, GRID_ICON_SIZE, GRID_ICON_SIZE,
+                    GRID_ICON_SHEET_W, GRID_ICON_SHEET_H);
+        }
+    }
+
+    private List<Component> gridButtonTooltip(CPacketCraftingGridAction.Action action) {
+        return List.of(Component.translatable("gui.gregtechvaults.grid." +
+                action.name().toLowerCase(Locale.ROOT) + ".title"));
+    }
+
+    // scrolling
     protected int maxScroll() {
         return Math.max(0, menu.getTotalCatalogRows() - visibleRows) * TEX_ROW_H;
     }
@@ -189,7 +268,6 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
             if (scrollRow != awaitingScroll) return; // reply to an older scroll
             awaitingScroll = -1;
         }
-        // Keep the pixel position while it is in that row or gliding toward it; otherwise follow the server.
         if (scrollPx() / TEX_ROW_H != scrollRow && scrollbar.getTargetOffset() / TEX_ROW_H != scrollRow) {
             setScrollbarQuietly(scrollRow * TEX_ROW_H);
         }
@@ -197,7 +275,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
 
     private void resetScrollbar() {
         pendingScroll = -1;
-        expectScrollRow(0); // the server resets to row 0 on search and sort changes
+        expectScrollRow(0);
         setScrollbarQuietly(0);
     }
 
@@ -206,7 +284,6 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         awaitingTicks = SCROLL_ECHO_TIMEOUT_TICKS;
     }
 
-    /** Moves the scrollbar to a pixel offset without sending a scroll packet. */
     private void setScrollbarQuietly(int px) {
         suppressScrollQueue = true;
         try {
@@ -217,7 +294,6 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         }
     }
 
-    /** Scrollbar callback, in pixels. Sends only when the top row changes, at most one packet per 2 ticks. */
     private void onScrollbarMoved(int px) {
         if (suppressScrollQueue) return;
         int row = px / TEX_ROW_H;
@@ -251,6 +327,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         if (awaitingScroll >= 0 && --awaitingTicks <= 0) awaitingScroll = -1; // server clamped or skipped it
         if (pendingScroll >= 0 && scrollCooldown <= 0) flushScroll();
         if (pendingSearch != null && --searchDelay <= 0) flushSearch();
+        emiSearchSync.tick(searchBox, ClientVaultInventory.isEmiSyncEnabled());
 
         boolean shift = hasShiftDown();
         if (shift != freezeSent) {
@@ -261,28 +338,20 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        lastMouseX = mouseX;
+        lastMouseY = mouseY;
         scrollbar.animate();
         renderBackground(graphics);
         super.render(graphics, mouseX, mouseY, partialTick);
         renderCatalog(graphics, mouseX, mouseY);
-        renderButtonIcons(graphics);
+        renderButtons(graphics, mouseX, mouseY);
         renderExtras(graphics, mouseX, mouseY, partialTick);
 
-        for (IconButton button : iconButtons) {
-            if (button.isHovered(buttonScreenX, buttonScreenY, mouseX, mouseY)) {
-                graphics.renderTooltip(font, button.tooltip(), mouseX, mouseY);
-                break;
-            }
-        }
+        renderButtonTooltips(graphics, mouseX, mouseY);
         renderTooltip(graphics, mouseX, mouseY);
         renderCatalogTooltip(graphics, mouseX, mouseY);
     }
 
-    /**
-     * Draws the catalog shifted by the pixel scroll, clipped to the grid. Slot frames are drawn in the
-     * same scrolled layer so items stay inside them. The page holds one extra row for the partly
-     * visible row at the bottom.
-     */
     private void renderCatalog(GuiGraphics graphics, int mouseX, int mouseY) {
         int clipLeft = leftPos + AbstractVaultMenu.SLOTS_X - 1;
         int clipTop = topPos + AbstractVaultMenu.SLOTS_Y - 1;
@@ -309,6 +378,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
                 graphics.renderItem(entry.stack(), x, y);
                 graphics.renderItemDecorations(font, entry.stack(), x, y, null);
                 if (entry.count() != 1) renderCount(graphics, x, y, entry.count());
+                if (entry.favorite()) renderFavoriteStar(graphics, x, y);
             }
         } finally {
             graphics.disableScissor();
@@ -322,15 +392,32 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         graphics.pose().popPose();
     }
 
-    /** Screen x of a page cell. */
+    // coords of a vault celle
     private int cellX(int index) {
         return leftPos + AbstractVaultMenu.SLOTS_X + index % AbstractVaultMenu.COLS * TEX_ROW_H;
     }
 
-    /** Screen y of a page cell: the page starts at its first prefetched row, the view at the pixel offset. */
     private int cellY(int index) {
         int catalogRow = menu.getPageStartRow() + index / AbstractVaultMenu.COLS;
         return topPos + AbstractVaultMenu.SLOTS_Y + catalogRow * TEX_ROW_H - scrollPx();
+    }
+
+    private void renderFavoriteStar(GuiGraphics graphics, int x, int y) {
+        graphics.pose().pushPose();
+        graphics.pose().translate(0, 0, 200);
+        for (int pass = 0; pass < 2; pass++) {
+            int offset = pass == 0 ? 1 : 0;
+            int color = pass == 0 ? C_STAR_SHADOW : C_STAR;
+            for (int row = 0; row < STAR_ROWS.length; row++) {
+                for (int col = 0; col < 5; col++) {
+                    if (((STAR_ROWS[row] >> (4 - col)) & 1) == 0) continue;
+                    int px = x + col + offset;
+                    int py = y + row + offset;
+                    graphics.fill(px, py, px + 1, py + 1, color);
+                }
+            }
+        }
+        graphics.pose().popPose();
     }
 
     private void renderCount(GuiGraphics graphics, int x, int y, long count) {
@@ -355,18 +442,6 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         List<Component> lines = new ArrayList<>(entry.stack().getTooltipLines(minecraft.player, flag));
         lines.add(1, Component.literal(Long.toString(entry.count())).withStyle(ChatFormatting.GRAY));
         graphics.renderComponentTooltip(font, lines, mouseX, mouseY);
-    }
-
-    private void renderButtonIcons(GuiGraphics graphics) {
-        ResourceLocation[] icons = {
-                nameSortReversed ? Z_FIRST_TEXTURE : A_FIRST_TEXTURE,
-                amountSortReversed ? LOWEST_TEXTURE : HIGHEST_TEXTURE
-        };
-        for (int index = 0; index < iconButtons.size(); index++) {
-            IconButton button = iconButtons.get(index);
-            graphics.blit(icons[index], buttonScreenX + button.relX(), buttonScreenY + button.relY(),
-                    0, 0, BTN_SIZE, BTN_SIZE, BTN_SIZE, BTN_SIZE);
-        }
     }
 
     @Override
@@ -438,6 +513,27 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
 
         if (scrollbar.mouseClicked(mouseX, mouseY, button)) return true;
 
+        if (button == 0) {
+            if (sortButton.isHovered(mouseX, mouseY)) {
+                sortButton.press();
+                cycleSort(1);
+                return true;
+            }
+            for (int i = 0; i < gridButtons.length; i++) {
+                if (gridButtons[i].isHovered(mouseX, mouseY)) {
+                    gridButtons[i].press();
+                    VaultNetwork.CHANNEL.sendToServer(new CPacketCraftingGridAction(
+                            CPacketCraftingGridAction.Action.VALUES[i], hasShiftDown()));
+                    return true;
+                }
+            }
+            if (syncButton.isHovered(mouseX, mouseY)) {
+                syncButton.press();
+                toggleEmiSync();
+                return true;
+            }
+        }
+
         if (button == 0 || button == 1) {
             int catalogIndex = catalogIndexAt(mouseX, mouseY);
             if (catalogIndex >= 0) {
@@ -448,17 +544,6 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
                     Item expected = hasEntry ? page.get(catalogIndex).stack().getItem() : Items.AIR;
                     VaultNetwork.CHANNEL.sendToServer(
                             new CPacketVaultCatalogClick(entryIndex, expected, button, hasShiftDown()));
-                    return true;
-                }
-            }
-        }
-
-        if (button == 0) {
-            int x = (int) mouseX;
-            int y = (int) mouseY;
-            for (IconButton iconButton : iconButtons) {
-                if (iconButton.isHovered(buttonScreenX, buttonScreenY, x, y)) {
-                    iconButton.action().run();
                     return true;
                 }
             }
@@ -491,8 +576,7 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
         return pageRow * AbstractVaultMenu.COLS + relativeX / TEX_ROW_H;
     }
 
-    // ---- Recipe viewer hooks ----
-
+    // recipe viewer hook stuff
     public VaultCatalogEntry getCatalogEntryAt(double mouseX, double mouseY) {
         int index = catalogIndexAt(mouseX, mouseY);
         if (index < 0) return null;
@@ -527,6 +611,13 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
             searchBox.keyPressed(keyCode, scanCode, modifiers);
             return true;
         }
+        if (!isSearchFocused() && VaultKeyBindings.matchesFavorite(keyCode, scanCode)) {
+            VaultCatalogEntry entry = getCatalogEntryAt(lastMouseX, lastMouseY);
+            if (entry != null) {
+                VaultNetwork.CHANNEL.sendToServer(CPacketVaultAction.favorite(entry.stack().getItem()));
+                return true;
+            }
+        }
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
@@ -534,14 +625,5 @@ public abstract class AbstractVaultScreen<T extends AbstractVaultMenu> extends A
     public boolean charTyped(char character, int modifiers) {
         if (searchBox.isFocused()) return searchBox.charTyped(character, modifiers);
         return super.charTyped(character, modifiers);
-    }
-
-    private record IconButton(int relX, int relY, Component tooltip, Runnable action) {
-
-        boolean isHovered(int screenX, int screenY, int mouseX, int mouseY) {
-            int x = screenX + relX;
-            int y = screenY + relY;
-            return mouseX >= x && mouseX < x + BTN_SIZE && mouseY >= y && mouseY < y + BTN_SIZE;
-        }
     }
 }

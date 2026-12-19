@@ -13,7 +13,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.DistExecutor;
-import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
@@ -23,7 +22,6 @@ import com.astrogreg.gregvaults.common.data.multiblock.VaultMachineDefinition;
 import com.astrogreg.gregvaults.common.data.recipe.VaultRecipes;
 import com.astrogreg.gregvaults.common.registry.VaultRegistry;
 import com.astrogreg.gregvaults.datagen.VaultDatagen;
-import com.astrogreg.gregvaults.integration.craftingtweaks.VaultCraftingTweaksCompat;
 import com.astrogreg.gregvaults.network.VaultNetwork;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -67,9 +65,6 @@ public class GregTechVaults {
     private void commonSetup(final FMLCommonSetupEvent event) {
         event.enqueueWork(VaultNetwork::init);
         event.enqueueWork(VaultRegistry::registerLinkables);
-        if (ModList.get().isLoaded("craftingtweaks")) {
-            event.enqueueWork(VaultCraftingTweaksCompat::init);
-        }
     }
 
     private void addMaterialRegistries(MaterialRegistryEvent event) {

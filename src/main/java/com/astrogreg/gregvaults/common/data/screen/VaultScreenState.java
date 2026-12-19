@@ -31,6 +31,13 @@ public class VaultScreenState {
         persist();
     }
 
+    public static void setEmiSync(boolean enabled) {
+        State state = get();
+        if (state.emiSync == enabled) return;
+        state.emiSync = enabled;
+        persist();
+    }
+
     private static void load() {
         cached = new State();
         Path file = configPath();
@@ -64,5 +71,6 @@ public class VaultScreenState {
         public VaultSortMode sortMode = VaultSortMode.NAME;
         public boolean sortReversed = false;
         public String searchQuery = "";
+        public boolean emiSync = false;
     }
 }
