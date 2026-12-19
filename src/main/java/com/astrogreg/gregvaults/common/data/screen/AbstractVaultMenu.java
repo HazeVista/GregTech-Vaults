@@ -39,6 +39,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
     public static final int SLOTS_Y = 18;
     /** Rows sent above and below the view so scrolling shows items without waiting for the server. */
     public static final int PREFETCH_ROWS = 3;
+    public static final int CRAFT_GRID_SHIFT = 16;
 
     public final IItemHandler vaultHandler;
     public final int totalSlots;
@@ -57,6 +58,8 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
 
     public final CraftingContainer craftingGrid = new TransientCraftingContainer(this, 3, 3);
     public final ResultContainer craftingResult = new ResultContainer();
+    private final DataSlot freeSlotsHigh = DataSlot.standalone();
+    private final DataSlot freeSlotsLow = DataSlot.standalone();
 
     public final int playerSlotsStart;
     public final int craftingSlotsStart;
@@ -75,6 +78,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
     private String searchQuery = "";
     private VaultSortMode sortMode = VaultSortMode.NAME;
     private boolean sortReversed;
+    private @Nullable Set<Item> favorites;
 
     /** Catalog pages go out at most once per this many ticks per viewer. */
     private static final int CATALOG_SEND_INTERVAL_TICKS = 3;
@@ -128,7 +132,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
 
         this.craftSectionY = SLOTS_Y + visibleRows * SLOT_SIZE - 1;
         this.craftGridY = craftSectionY + SLOT_SIZE;
-        this.craftGridX = SLOTS_X;
+        this.craftGridX = SLOTS_X + CRAFT_GRID_SHIFT;
         this.craftOutX = craftGridX + 3 * SLOT_SIZE + 27;
         this.craftOutY = craftGridY + SLOT_SIZE;
         this.playerY = craftGridY + 3 * SLOT_SIZE + 14;
@@ -149,6 +153,12 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         this.craftingOutputStart = slots.size();
         addSlot(new VaultCraftingResultSlot(playerInventory.player, craftingGrid, craftingResult, 0,
                 craftOutX, craftOutY));
+
+        addDataSlot(freeSlotsHigh);
+        addDataSlot(freeSlotsLow);
+        if (vaultHandler instanceof VaultStorage storage && !playerInventory.player.level().isClientSide) {
+            syncFreeSlots(storage);
+        }
         updateCraftingResult();
     }
 
@@ -216,6 +226,16 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         return scrollRow + visibleRows + 1 + PREFETCH_ROWS;
     }
 
+    public int getFreeSlots() {
+        return ((freeSlotsHigh.get() & 0xFFFF) << 16) | (freeSlotsLow.get() & 0xFFFF);
+    }
+
+    private void syncFreeSlots(VaultStorage storage) {
+        int free = (int) Math.min(storage.getFreeSlots(), Integer.MAX_VALUE);
+        freeSlotsHigh.set(free >>> 16);
+        freeSlotsLow.set(free & 0xFFFF);
+    }
+
     public int getTotalCatalogRows() {
         return (int) Math.ceil(catalogTotal / (double) COLS);
     }
@@ -244,6 +264,33 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         this.sortMode = mode;
         this.sortReversed = reversed;
         this.scrollRow = 0;
+        this.catalogEntries = List.of();
+        this.catalogKeys = List.of();
+        this.catalogKeysVersion = -1;
+        this.catalogDirty = true;
+        sendCatalogPage(player);
+    }
+
+    // ---- Favorites ----
+
+    private Set<Item> favorites() {
+        if (favorites == null) {
+            favorites = playerInventory.player instanceof ServerPlayer serverPlayer ?
+                    VaultFavorites.load(serverPlayer) : new LinkedHashSet<>();
+        }
+        return favorites;
+    }
+
+    public void toggleFavorite(Item item, ServerPlayer player) {
+        if (item == null || item == Items.AIR || !(vaultHandler instanceof VaultStorage storage)) return;
+
+        Set<Item> set = favorites();
+        if (!set.remove(item)) {
+            if (storage.getVariants(item).isEmpty()) return;
+            set.add(item);
+        }
+        VaultFavorites.save(player, set);
+
         this.catalogEntries = List.of();
         this.catalogKeys = List.of();
         this.catalogKeysVersion = -1;
@@ -289,6 +336,7 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         catalogSendPending = false;
         catalogNextSendTick = player.level().getGameTime() + CATALOG_SEND_INTERVAL_TICKS;
         if (!(vaultHandler instanceof VaultStorage storage)) return;
+        syncFreeSlots(storage);
 
         List<VaultCatalogEntry> entries = getCatalogEntries(storage);
         int totalRows = (int) Math.ceil(entries.size() / (double) COLS);
@@ -312,7 +360,10 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         for (int i = 0; i < page.size(); i++) {
             VaultCatalogEntry now = page.get(i);
             VaultCatalogEntry then = sentPage.get(i);
-            if (now.stack() != then.stack() || now.count() != then.count()) return false;
+            if (now.stack() != then.stack() || now.count() != then.count() ||
+                    now.favorite() != then.favorite()) {
+                return false;
+            }
         }
         return true;
     }
@@ -385,17 +436,20 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
         VaultCatalogEntry entry = catalogEntries.get(row);
         if (count == entry.count()) return updated;
         if (updated == null) updated = new ArrayList<>(catalogEntries);
-        updated.set(row, new VaultCatalogEntry(entry.stack(), count));
+        updated.set(row, new VaultCatalogEntry(entry.stack(), count, entry.favorite()));
         return updated;
     }
 
     private void rebuildCatalog(VaultStorage storage) {
+        Set<Item> pinned = favorites();
+        boolean anyPinned = !pinned.isEmpty();
         Map<VaultStorage.StackKey, CatalogRow> current = new HashMap<>();
         String normalizedQuery = searchQuery.toLowerCase(Locale.ROOT);
         storage.forEachCount((key, count) -> {
             KeyInfo info = keyInfoCache.computeIfAbsent(key, KeyInfo::new);
             if (!normalizedQuery.isEmpty() && !info.lowerName.contains(normalizedQuery)) return;
-            current.put(key, new CatalogRow(key, new VaultCatalogEntry(info.stack, count), info));
+            boolean favorite = anyPinned && pinned.contains(key.item());
+            current.put(key, new CatalogRow(key, new VaultCatalogEntry(info.stack, count, favorite), info));
         });
         if (keyInfoCache.size() > storage.getEntryCount() * 2 + 1024) {
             keyInfoCache.keySet().removeIf(key -> storage.getCount(key) <= 0);
@@ -409,8 +463,18 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
                 Comparator.comparingLong((CatalogRow row) -> row.entry().count()).thenComparing(byName) : byName;
         if (sortReversed) comparator = comparator.reversed();
 
-        List<CatalogRow> sorted = new ArrayList<>(current.values());
+        List<CatalogRow> favoriteRows = new ArrayList<>();
+        List<CatalogRow> sorted = new ArrayList<>(current.size());
+        for (CatalogRow row : current.values()) {
+            if (row.entry().favorite()) favoriteRows.add(row);
+            else sorted.add(row);
+        }
         sorted.sort(comparator);
+        if (!favoriteRows.isEmpty()) {
+            favoriteRows.sort(comparator);
+            favoriteRows.addAll(sorted);
+            sorted = favoriteRows;
+        }
 
         List<CatalogRow> rows;
         if (catalogFrozen && !catalogEntries.isEmpty() && catalogKeys.size() == catalogEntries.size()) {
@@ -419,8 +483,10 @@ public abstract class AbstractVaultMenu extends AbstractContainerMenu {
             for (int i = 0; i < catalogEntries.size(); i++) {
                 VaultStorage.StackKey oldKey = catalogKeys.get(i);
                 CatalogRow now = current.remove(oldKey);
+                VaultCatalogEntry oldEntry = catalogEntries.get(i);
                 rows.add(now != null ? now :
-                        new CatalogRow(oldKey, new VaultCatalogEntry(catalogEntries.get(i).stack(), 0), null));
+                        new CatalogRow(oldKey, new VaultCatalogEntry(oldEntry.stack(), 0, oldEntry.favorite()),
+                                null));
             }
             for (CatalogRow added : sorted) {
                 if (current.containsKey(added.key())) rows.add(added);

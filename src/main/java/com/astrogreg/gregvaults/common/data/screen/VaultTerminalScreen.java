@@ -16,7 +16,7 @@ public class VaultTerminalScreen extends AbstractVaultScreen<VaultTerminalMenu> 
         g.drawString(font, "Vault", AbstractVaultMenu.SLOTS_X, 6, 0x404040, false);
         g.drawString(font, "Crafting Terminal",
                 AbstractVaultMenu.SLOTS_X, menu.craftSectionY + 4, 0x404040, false);
-        String slotInfo = menu.totalSlots + " slots";
+        String slotInfo = menu.getFreeSlots() + "/" + menu.totalSlots;
         g.drawString(font, slotInfo,
                 TEX_W - font.width(slotInfo) - AbstractVaultMenu.SLOTS_X,
                 menu.craftSectionY + 4, 0x404040, false);

@@ -34,6 +34,7 @@ public record SPacketVaultCatalog(int containerId, int scrollRow, int totalEntri
         for (VaultCatalogEntry entry : packet.entries) {
             buf.writeItem(entry.stack());
             buf.writeVarLong(entry.count());
+            buf.writeBoolean(entry.favorite());
         }
     }
 
@@ -51,8 +52,9 @@ public record SPacketVaultCatalog(int containerId, int scrollRow, int totalEntri
         for (int i = 0; i < size; i++) {
             ItemStack stack = buf.readItem();
             long count = buf.readVarLong();
+            boolean favorite = buf.readBoolean();
             if (stack.isEmpty() || count < 0) throw new IllegalArgumentException("Invalid vault catalog entry");
-            entries.add(new VaultCatalogEntry(stack, count));
+            entries.add(new VaultCatalogEntry(stack, count, favorite));
         }
         return new SPacketVaultCatalog(containerId, scrollRow, totalEntries, entries);
     }

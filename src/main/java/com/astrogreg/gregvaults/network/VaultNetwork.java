@@ -12,7 +12,7 @@ import java.util.Optional;
 @SuppressWarnings("all")
 public class VaultNetwork {
 
-    private static final String PROTOCOL = "8";
+    private static final String PROTOCOL = "9";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(GregTechVaults.MOD_ID, "main"),
             () -> PROTOCOL,
@@ -37,6 +37,9 @@ public class VaultNetwork {
         CHANNEL.registerMessage(id++, CPacketVaultEmiSync.class,
                 CPacketVaultEmiSync::encode, CPacketVaultEmiSync::decode, CPacketVaultEmiSync::handle,
                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        CHANNEL.registerMessage(id++, CPacketCraftingGridAction.class,
+                CPacketCraftingGridAction::encode, CPacketCraftingGridAction::decode,
+                CPacketCraftingGridAction::handle, Optional.of(NetworkDirection.PLAY_TO_SERVER));
 
         CHANNEL.registerMessage(id++, SPacketVaultCatalog.class,
                 SPacketVaultCatalog::encode, SPacketVaultCatalog::decode, SPacketVaultCatalog::handle,

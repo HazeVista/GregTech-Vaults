@@ -32,6 +32,13 @@ public class VaultScreenState {
         persist();
     }
 
+    public static void setEmiSync(boolean enabled) {
+        State state = get();
+        if (state.emiSync == enabled) return;
+        state.emiSync = enabled;
+        persist();
+    }
+
     private static void load() {
         cached = new State();
         Path file = configPath();

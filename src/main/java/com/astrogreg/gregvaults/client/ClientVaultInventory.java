@@ -4,6 +4,7 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 
 import com.astrogreg.gregvaults.common.data.screen.AbstractVaultMenu;
+import com.astrogreg.gregvaults.common.data.screen.VaultScreenState;
 import com.astrogreg.gregvaults.common.data.storage.VaultStorage;
 import com.astrogreg.gregvaults.network.CPacketVaultEmiSync;
 import com.astrogreg.gregvaults.network.SPacketVaultInventory;
@@ -30,6 +31,14 @@ public final class ClientVaultInventory {
         COUNTS.clear();
         version++;
         VaultNetwork.CHANNEL.sendToServer(new CPacketVaultEmiSync(menu.containerId, true));
+    }
+
+    public static boolean isEmiSyncEnabled() {
+        return VaultScreenState.get().emiSync;
+    }
+
+    public static void setEmiSyncEnabled(boolean enabled) {
+        VaultScreenState.setEmiSync(enabled);
     }
 
     public static void apply(int containerId, boolean reset, List<SPacketVaultInventory.Entry> entries) {
